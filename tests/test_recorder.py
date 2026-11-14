@@ -225,6 +225,35 @@ class TestMediaProcessor:
         assert "libmp3lame" in cmd_arg
         assert getattr(config, "AUDIO_MP3_BITRATE", "128k") in cmd_arg
 
+    @patch('shutil.which')
+    @patch('os.path.exists')
+    @patch('subprocess.Popen')
+    @patch('subprocess.run')
+    @patch('os.remove')
+    def test_merge_and_compress_videotoolbox(self, mock_remove, mock_run, mock_popen, mock_exists, mock_which):
+        mock_which.return_value = "/usr/bin/ffmpeg"
+        mock_exists.return_value = True
+        mock_duration_result = MagicMock()
+        mock_duration_result.stdout = "60.0"
+        mock_run.return_value = mock_duration_result
+        mock_process = MagicMock()
+        mock_process.stdout.readline.return_value = ""
+        mock_process.communicate.return_value = ("", "")
+        mock_process.returncode = 0
+        mock_popen.return_value = mock_process
+
+        with patch.object(config, 'VIDEO_CODEC', 'h264_videotoolbox'), \
+             patch.object(config, 'VIDEO_BITRATE', '2000k'):
+            processor = MediaProcessor()
+            success = processor.merge_and_compress("v.mp4", "a.wav", "out.mp4")
+            assert success is True
+
+            cmd_arg = mock_popen.call_args[0][0]
+            assert "h264_videotoolbox" in cmd_arg
+            assert "-b:v" in cmd_arg
+            assert "2000k" in cmd_arg
+            assert "-crf" not in cmd_arg
+
 
 # ==============================================================================
 # TESTS FOR MACOS ZOOM DETECTOR BACKEND (MacOSZoomDetectorBackend)

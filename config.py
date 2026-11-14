@@ -100,19 +100,27 @@ ZOOM_IGNORED_TITLES = {
 # ==============================================================================
 
 # Output video frame rate (FPS)
-VIDEO_FRAMERATE = 24 if sys.platform == "darwin" else 10
+# 10 FPS matches the standard Linux configuration: optimal for presentations/Zoom,
+# reducing CPU, battery drain, and encoding time by ~60% compared to 24 FPS.
+VIDEO_FRAMERATE = int(os.getenv("OMNILECTURE_VIDEO_FRAMERATE", "10"))
 
 # Audio synchronization offset in seconds
 AUDIO_SYNC_OFFSET = 0.2
 
 # Constant Rate Factor (CRF) quality control (18 to 28)
-VIDEO_CRF = 24
+VIDEO_CRF = int(os.getenv("OMNILECTURE_VIDEO_CRF", "24"))
 
-# Video codec to use
-VIDEO_CODEC = "libx264"
+# Video codec to use for post-processing
+# Default: libx264 with tune stillimage for maximum compression on slides.
+# Set OMNILECTURE_VIDEO_CODEC=h264_videotoolbox for Apple hardware acceleration on macOS.
+VIDEO_CODEC = os.getenv("OMNILECTURE_VIDEO_CODEC", "libx264")
+
+# Video bitrate when using hardware encoders like h264_videotoolbox
+VIDEO_BITRATE = os.getenv("OMNILECTURE_VIDEO_BITRATE", "2000k")
 
 # Encoding speed preset
-VIDEO_PRESET = "medium"
+# 'veryfast' provides a 2x-3x speedup with virtually identical visual quality for screen recordings
+VIDEO_PRESET = os.getenv("OMNILECTURE_VIDEO_PRESET", "veryfast")
 
 # Encoder tune profile
 VIDEO_TUNE = "stillimage"

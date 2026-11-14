@@ -62,6 +62,21 @@ class MediaProcessor:
             finally:
                 self.active_process = None
 
+    def _get_video_encode_args(self) -> list:
+        """Returns the appropriate video encoder CLI arguments based on config."""
+        codec = getattr(config, "VIDEO_CODEC", "libx264")
+        if "videotoolbox" in codec:
+            return [
+                "-c:v", codec,
+                "-b:v", getattr(config, "VIDEO_BITRATE", "2000k"),
+            ]
+        return [
+            "-c:v", codec,
+            "-crf", str(config.VIDEO_CRF),
+            "-preset", config.VIDEO_PRESET,
+            "-tune", config.VIDEO_TUNE,
+        ]
+
     def merge_and_compress(self, video_path: str, audio_path: str, output_path: str, progress_callback=None) -> bool:
         """Merges and compresses the video and audio files into the output MP4 file."""
         if not self.is_available():
@@ -128,16 +143,15 @@ class MediaProcessor:
         
         mp4_audio_filter = ["-af", "aresample=async=1:first_pts=0"] if use_hw_pts else []
 
+        video_args = self._get_video_encode_args()
+
         cmd.extend([
             # Output 1: MP4 (Video and Audio)
             "-map", "0:v",
             "-map", "1:a",
             "-filter:v", f"fps=fps={config.VIDEO_FRAMERATE}",
             *mp4_audio_filter,
-            "-c:v", config.VIDEO_CODEC,
-            "-crf", str(config.VIDEO_CRF),
-            "-preset", config.VIDEO_PRESET,
-            "-tune", config.VIDEO_TUNE,
+            *video_args,
             "-c:a", config.AUDIO_CODEC,
             "-b:a", config.AUDIO_BITRATE,
             "-pix_fmt", config.VIDEO_PIX_FMT,
@@ -188,6 +202,8 @@ class MediaProcessor:
             
         mp3_output_path = os.path.splitext(output_path)[0] + ".mp3"
         
+        video_args = self._get_video_encode_args()
+
         cmd = [
             self.ffmpeg_path,
             "-y",
@@ -196,10 +212,7 @@ class MediaProcessor:
             "-map", "0:v",
             "-map", "0:a",
             "-filter:v", f"fps=fps={config.VIDEO_FRAMERATE}",
-            "-c:v", config.VIDEO_CODEC,
-            "-crf", str(config.VIDEO_CRF),
-            "-preset", config.VIDEO_PRESET,
-            "-tune", config.VIDEO_TUNE,
+            *video_args,
             "-c:a", config.AUDIO_CODEC,
             "-b:a", config.AUDIO_BITRATE,
             "-pix_fmt", config.VIDEO_PIX_FMT,
