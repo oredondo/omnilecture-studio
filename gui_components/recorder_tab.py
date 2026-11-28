@@ -107,6 +107,9 @@ class RecorderTab(Gtk.Box):
         btn_box.pack_start(self.btn_stop, True, True, 0)
 
     def on_record_clicked(self, widget):
+        if self.is_processing or self.is_recording or self.is_waiting_zoom:
+            return
+
         self.radio_auto.set_sensitive(False)
         self.radio_manual.set_sensitive(False)
         self.btn_record.set_sensitive(False)
@@ -123,9 +126,14 @@ class RecorderTab(Gtk.Box):
         else:
             self.is_waiting_zoom = True
             self.status_label.set_text("Waiting for Zoom call...")
+            if self.zoom_poll_timeout_id:
+                GLib.source_remove(self.zoom_poll_timeout_id)
             self.zoom_poll_timeout_id = GLib.timeout_add_seconds(config.POLLING_INTERVAL, self.poll_zoom_status)
 
     def on_stop_clicked(self, widget):
+        if self.is_processing:
+            return
+
         self.btn_stop.set_sensitive(False)
         if self.is_waiting_zoom and not self.is_recording:
             logger.info("Zoom waiting canceled by user.")
@@ -134,7 +142,7 @@ class RecorderTab(Gtk.Box):
                 self.zoom_poll_timeout_id = None
             self.is_waiting_zoom = False
             self.reset_ui_state("Recording canceled")
-        else:
+        elif self.is_recording:
             self.status_label.set_text("Processing and compressing recording...")
             self.stop_recording_session_and_process()
 
@@ -171,6 +179,12 @@ class RecorderTab(Gtk.Box):
             return
 
         self.is_recording = False
+        self.is_waiting_zoom = False
+        self.btn_stop.set_sensitive(False)
+        self.btn_record.set_sensitive(False)
+        self.radio_auto.set_sensitive(False)
+        self.radio_manual.set_sensitive(False)
+
         if self.timer_timeout_id:
             GLib.source_remove(self.timer_timeout_id)
             self.timer_timeout_id = None
@@ -216,6 +230,7 @@ class RecorderTab(Gtk.Box):
 
     def on_processing_complete(self, success: bool, info: str):
         self.is_processing = False
+        self.is_waiting_zoom = False
         self.progress_bar.hide()
         if hasattr(self.parent_window, "notebook"):
             self.parent_window.notebook.set_show_tabs(True)
@@ -227,7 +242,7 @@ class RecorderTab(Gtk.Box):
             self.reset_ui_state(f"Error: {info}")
 
     def poll_zoom_status(self) -> bool:
-        if not self.is_waiting_zoom:
+        if not self.is_waiting_zoom or self.is_processing:
             return False
         meeting_active = self.detector.is_meeting_active()
         if meeting_active and not self.is_recording:
@@ -239,8 +254,9 @@ class RecorderTab(Gtk.Box):
         elif not meeting_active and self.is_recording:
             logger.info("Zoom call ended. Stopping GUI recording...")
             self.status_label.set_text("Call ended. Compressing...")
+            self.is_waiting_zoom = False
             self.stop_recording_session_and_process()
-            self.is_waiting_zoom = True
+            return False
         return True
 
     def update_timer(self) -> bool:
@@ -253,6 +269,12 @@ class RecorderTab(Gtk.Box):
         return True
 
     def reset_ui_state(self, status_text: str):
+        self.is_recording = False
+        self.is_waiting_zoom = False
+        self.is_processing = False
+        self.progress_bar.hide()
+        self.progress_bar.set_fraction(0.0)
+        self.progress_bar.set_text("")
         self.radio_auto.set_sensitive(True)
         self.radio_manual.set_sensitive(True)
         self.btn_record.set_sensitive(True)
@@ -271,7 +293,10 @@ class RecorderTab(Gtk.Box):
             GLib.source_remove(self.zoom_poll_timeout_id)
             self.zoom_poll_timeout_id = None
         if self.is_recording:
+            self.is_recording = False
             if self.video_recorder:
                 self.video_recorder.stop()
             if self.audio_recorder:
                 self.audio_recorder.stop()
+        if self.is_processing and hasattr(self, "processor") and self.processor:
+            self.processor.abort()

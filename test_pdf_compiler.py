@@ -66,28 +66,59 @@ class TestPDFCompilerSchemas:
         )
         # Default is small
         assert strategy.font_size_pt == 8.5
-        assert strategy.table_font_size_pt == 7.5
+        assert strategy.table_font_size_pt == 8.5
 
         # Normal
         strategy.apply_font_preset("normal")
         assert strategy.font_size_pt == 9.5
-        assert strategy.table_font_size_pt == 8.5
+        assert strategy.table_font_size_pt == 9.5
+        assert strategy.diagram_font_size_pt == 9.5
         assert strategy.line_height == 1.32
         assert strategy.font_size_preset == "normal"
 
         # Super pequeña / ultra_small
         strategy.apply_font_preset("super_pequeña")
         assert strategy.font_size_pt == 7.2
-        assert strategy.table_font_size_pt == 6.4
+        assert strategy.table_font_size_pt == 7.2
+        assert strategy.diagram_font_size_pt == 7.2
         assert strategy.line_height == 1.15
         assert strategy.font_size_preset == "ultra_small"
 
         # Small / pequeña
         strategy.apply_font_preset("pequeña")
         assert strategy.font_size_pt == 8.5
-        assert strategy.table_font_size_pt == 7.5
+        assert strategy.table_font_size_pt == 8.5
+        assert strategy.diagram_font_size_pt == 8.5
         assert strategy.line_height == 1.24
         assert strategy.font_size_preset == "small"
+
+        # Large / grande (10.5pt)
+        strategy.apply_font_preset("large")
+        assert strategy.font_size_pt == 10.5
+        assert strategy.table_font_size_pt == 10.5
+        assert strategy.diagram_font_size_pt == 10.5
+        assert strategy.line_height == 1.36
+        assert strategy.font_size_preset == "large"
+
+        strategy.apply_font_preset("10.5")
+        assert strategy.font_size_pt == 10.5
+        assert strategy.table_font_size_pt == 10.5
+        assert strategy.diagram_font_size_pt == 10.5
+        assert strategy.font_size_preset == "large"
+
+        # Extra Large / muy grande (11.0pt)
+        strategy.apply_font_preset("extra_large")
+        assert strategy.font_size_pt == 11.0
+        assert strategy.table_font_size_pt == 11.0
+        assert strategy.diagram_font_size_pt == 11.0
+        assert strategy.line_height == 1.40
+        assert strategy.font_size_preset == "extra_large"
+
+        strategy.apply_font_preset("11")
+        assert strategy.font_size_pt == 11.0
+        assert strategy.table_font_size_pt == 11.0
+        assert strategy.diagram_font_size_pt == 11.0
+        assert strategy.font_size_preset == "extra_large"
 
 
 class TestMDLayoutOptimizerGraph:
@@ -144,7 +175,7 @@ class TestMDLayoutOptimizerGraph:
             inferred_title="Metodología y Gestión"
         )
         strategy = graph._heuristic_layout_strategy(metrics)
-        assert strategy.orientation == "portrait"
+        assert strategy.orientation in ("portrait", "dynamic")
         assert strategy.columns == 2
         assert "2 COLUMNAS" in strategy.justification
 
@@ -194,7 +225,6 @@ class TestHTMLGenerator:
         strategy.apply_font_preset("ultra_small")
         html = gen.generate("# Título\nContenido de prueba.", strategy)
         assert "font-size: 7.2pt;" in html
-        assert "font-size: 6.4pt;" in html
         assert "LETRA SUPER PEQUEÑA" in html
 
 
@@ -258,6 +288,254 @@ class TestPDFCompilerEndToEnd:
 
         assert os.path.exists(pdf_path)
         assert strategy.font_size_pt == 7.2
-        assert strategy.table_font_size_pt == 6.4
+        assert strategy.table_font_size_pt == 7.2
         assert strategy.font_size_preset == "ultra_small"
+
+    def test_compile_with_large_font_size_presets(self):
+        temp_dir = tempfile.mkdtemp()
+        file1 = os.path.join(temp_dir, "doc_font_large.md")
+        with open(file1, "w", encoding="utf-8") as f:
+            f.write("# Notas Grandes\nTexto con letra grande 10.5 y 11.\n")
+
+        # Test 10.5pt preset
+        out_pdf = os.path.join(temp_dir, "large_test.pdf")
+        pdf_path, strategy = compile_markdowns_to_pdf(
+            md_sources=file1,
+            output_pdf_path=out_pdf,
+            font_size_mode="large"
+        )
+        assert os.path.exists(pdf_path)
+        assert strategy.font_size_pt == 10.5
+        assert strategy.table_font_size_pt == 10.5
+        assert strategy.font_size_preset == "large"
+
+        # Test 11.0pt preset
+        out_pdf2 = os.path.join(temp_dir, "extra_large_test.pdf")
+        pdf_path2, strategy2 = compile_markdowns_to_pdf(
+            md_sources=file1,
+            output_pdf_path=out_pdf2,
+            font_size_mode="extra_large"
+        )
+        assert os.path.exists(pdf_path2)
+        assert strategy2.font_size_pt == 11.0
+        assert strategy2.table_font_size_pt == 11.0
+        assert strategy2.font_size_preset == "extra_large"
+
+    def test_ascii_diagram_detection_and_dynamic_font(self):
+        generator = HTMLGenerator()
+        strategy_2col = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            font_size_pt=8.5,
+            title="Diagram Test",
+            justification="Test"
+        )
+        md_text = """# Circulación Fetal
+```
+AURÍCULA DERECHA ─┬─► (1/3) ──► Foramen Oval ──► Aurícula Izquierda ──► Ventrículo Izquierdo ──► Aorta
+                  └─► (2/3) ──► Ventrículo Derecho ──► Arteria Pulmonar ──► Ductus Arterioso
+```
+"""
+        html_out = generator.generate(md_text, strategy_2col)
+        assert "diagram-block" in html_out
+        assert "diagram-span-all" in html_out
+        assert "font-size:" in html_out
+        assert "break-inside: avoid" in html_out
+
+    def test_diagram_timeline_periods_font_scaling(self):
+        generator = HTMLGenerator()
+        # Test with large preset (10.5 pt)
+        strategy_large = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            font_size_pt=10.5,
+            diagram_font_size_pt=10.5,
+            title="Periodos de Desarrollo",
+            justification="Test"
+        )
+        # Diagram with timeline horizontal bars of periods
+        md_text = """# Etapas de Desarrollo
+```
+[ Concepción ] ──► [ Sem. 3-8 (Pico Teratogénico) ] ──► [ Periodo Fetal ] ──► [ Perinatal 1 y 2 ]
+|------------------|--------------------------------|-------------------|-------------------|
+```
+"""
+        html_large = generator.generate(md_text, strategy_large)
+        assert "diagram-block" in html_large
+        assert "font-size: 10.5pt" in html_large
+
+        # Test with extra large preset (11.0 pt)
+        strategy_xlarge = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            font_size_pt=11.0,
+            diagram_font_size_pt=11.0,
+            title="Periodos de Desarrollo",
+            justification="Test"
+        )
+        html_xlarge = generator.generate(md_text, strategy_xlarge)
+        assert "diagram-block" in html_xlarge
+        assert "font-size: 11.0pt" in html_xlarge or "font-size: 11pt" in html_xlarge
+
+    def test_clean_empty_table_rows_and_dividers(self):
+        from pipeline.pdf_compiler.md_utils import clean_markdown_tables
+        # Test clean_markdown_tables removes empty pipe rows and middle divider rows
+        raw_md = """
+| Col1 | Col2 |
+| :--- | :--- |
+| Val1 | Val2 |
+| | |
+| --- | --- |
+| Val3 | Val4 |
+|    |    |
+"""
+        cleaned = clean_markdown_tables(raw_md)
+        assert "| | |" not in cleaned
+        assert "|    |    |" not in cleaned
+        assert cleaned.count("| :--- | :--- |") == 1
+
+        # Test HTML generation decomposes any empty tr or redundant adjacent hr
+        generator = HTMLGenerator()
+        strategy = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            title="Clean Table Test",
+            justification="Test"
+        )
+        md_text = """
+## Tabla Test
+| Col1 | Col2 |
+|---|---|
+| A | B |
+| | |
+
+---
+
+## Siguiente Sección
+"""
+        html = generator.generate(md_text, strategy)
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "html.parser")
+        for tr in soup.find_all("tr"):
+            cells = [c.get_text(strip=True) for c in tr.find_all(["th", "td"])]
+            assert not all(c == "" for c in cells), f"Found empty TR in table: {tr}"
+
+        # Ensure no <hr> immediately following table container
+        for table_box in soup.find_all("div", class_="table-container"):
+            next_sib = table_box.find_next_sibling()
+            assert next_sib is None or next_sib.name != "hr", "Found redundant <hr> right after table container"
+
+    def test_metrics_detects_wide_diagrams(self):
+        graph = MDLayoutOptimizerGraph()
+        wide_md = """# Test
+```
+""" + ("A" * 150) + """
+```
+"""
+        state = {"raw_texts": [wide_md], "md_paths": []}
+        res = graph.extract_metrics_node(state)
+        metrics = res["metrics"]
+        assert metrics["has_wide_diagrams"] is True
+        assert metrics["max_diagram_chars"] == 150
+
+    def test_layout_strategy_compaction_mode(self):
+        strategy = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            compaction_mode="compact_2col_adaptive",
+            title="Compendio Compacto",
+            justification="Optimización 2 columnas continua sin huecos"
+        )
+        assert strategy.orientation == "portrait"
+        assert strategy.columns == 2
+        assert strategy.compaction_mode == "compact_2col_adaptive"
+
+    def test_heuristic_portrait_multicol_for_large_compendium(self):
+        graph = MDLayoutOptimizerGraph()
+        metrics = DocumentMetrics(
+            total_files=1,
+            file_names=["mixed.md"],
+            total_words=1800,
+            total_characters=12000,
+            total_tables=2,
+            max_table_columns=6,
+            has_wide_tables=True,
+            callouts_count=2,
+            headings_count=5,
+            inferred_title="Farmacología Clínica"
+        )
+        strategy = graph._heuristic_layout_strategy(metrics)
+        assert strategy.orientation in ("portrait", "dynamic")
+        assert strategy.columns == 2
+        assert "2 COLUMNAS" in strategy.justification
+
+    def test_html_generator_continuous_two_columns(self):
+        gen = HTMLGenerator()
+        strategy = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            compaction_mode="compact_2col_adaptive",
+            title="Test Two Columns Layout",
+            justification="Test"
+        )
+        md = """# 1. Introducción
+Texto de prueba a dos columnas en formato vertical continuo.
+
+## 2. Gran Tabla Comparativa
+| Col1 | Col2 | Col3 | Col4 | Col5 | Col6 |
+|---|---|---|---|---|---|
+| A | B | C | D | E | F |
+
+## 3. Retorno a Texto
+Más texto en formato vertical sin huecos ni saltos artificiales.
+"""
+        html = gen.generate(md, strategy)
+        assert "content-container" in html
+        assert "table-span-all" in html
+        assert "PORTRAIT · 2 COL" in html
+        assert "column-count: 2" in html
+        assert "column-fill: auto" in html
+
+    def test_compile_adaptive_compact_2col_continuous(self):
+        import subprocess
+        temp_dir = tempfile.mkdtemp()
+        md_file = os.path.join(temp_dir, "adaptive_doc.md")
+        with open(md_file, "w", encoding="utf-8") as f:
+            f.write("""# Farmacología de Urgencias
+
+Párrafo explicativo introductorio a dos columnas para optimizar espacio vertical.
+
+* **Fármaco A**: Mecanismo alfa.
+* **Fármaco B**: Mecanismo beta.
+
+## Gran Tabla Comparativa de Dosificación
+| Principio Activo | Vía | Dosis Urgencias | Monitorización | Efectos Adversos | Contraindicaciones |
+|---|---|---|---|---|---|
+| Adrenalina | SC/IM/IV | 0.5 mg | ECG y PA | Taquiarritmias | Cardiopatía isquémica severa |
+| Atropina | IV | 0.5 - 1 mg | Frecuencia cardíaca | Midriasis, sequedad | Glaucoma de ángulo cerrado |
+| Amiodarona | IV | 300 mg en bolo | Intervalo QT | Flebitis, hipotensión | Bloqueo AV avanzado |
+
+## Cuidados de Enfermería
+Texto final posterior a la tabla que retoma el flujo en dos columnas sin dejar huecos.
+""")
+
+        out_pdf = os.path.join(temp_dir, "adaptive_output.pdf")
+        pdf_path, strategy = compile_markdowns_to_pdf(
+            md_sources=md_file,
+            output_pdf_path=out_pdf,
+            compaction_mode="compact_2col_adaptive"
+        )
+
+        assert os.path.exists(pdf_path)
+        assert strategy.orientation in ("portrait", "landscape", "dynamic")
+        assert strategy.columns == 2
+        assert strategy.compaction_mode == "compact_2col_adaptive"
+
+        # Verify PDF is dense and has no empty initial page
+        res = subprocess.run(["pdftotext", "-f", "1", "-l", "1", pdf_path, "-"], capture_output=True, text=True)
+        text = res.stdout
+        assert "Farmacología de Urgencias" in text
+        assert "Fármaco A" in text
+
+
 

@@ -45,7 +45,14 @@ def compress_video_cli(input_path: str, output_path: str = None, create_aliases:
 
     if not output_path:
         base_name = os.path.basename(input_path)
-        output_path = os.path.join(config.OUTPUT_DIR, base_name)
+        base_lower = base_name.lower()
+        if "fundamentos i " in base_lower:
+            target_name = "1. Fundamentos I (1ª).mp4"
+        elif "fundamentos ii" in base_lower:
+            target_name = "1. Fundamentos II (1ª).mp4"
+        else:
+            target_name = base_name
+        output_path = os.path.join(config.OUTPUT_DIR, target_name)
 
     output_path = os.path.abspath(output_path)
     out_dir = os.path.dirname(output_path)
@@ -120,33 +127,52 @@ def compress_video_cli(input_path: str, output_path: str = None, create_aliases:
     print(f"  Final MP4:           {output_path}")
     print(f"  Final MP3:           {final_mp3}")
 
-    if create_aliases and "psicosocial" in os.path.basename(output_path).lower():
-        alias_mp4 = os.path.join(out_dir, "20.Psicosocial (2ª).mp4")
-        alias_mp3 = os.path.join(out_dir, "20.Psicosocial (2ª).mp3")
-        try:
-            if not os.path.exists(alias_mp4):
-                os.symlink(os.path.basename(output_path), alias_mp4)
-                print(f"  Alias symlink:       {alias_mp4} -> {os.path.basename(output_path)}")
-            if not os.path.exists(alias_mp3):
-                os.symlink(os.path.basename(final_mp3), alias_mp3)
-                print(f"  Alias symlink:       {alias_mp3} -> {os.path.basename(final_mp3)}")
-        except Exception as err:
-            print(f"  [WARNING] Could not create alias symlink: {err}")
+    if create_aliases:
+        bname = os.path.basename(output_path).lower()
+        if "psicosocial" in bname:
+            alias_mp4 = os.path.join(out_dir, "20.Psicosocial (2ª).mp4")
+            alias_mp3 = os.path.join(out_dir, "20.Psicosocial (2ª).mp3")
+            try:
+                if not os.path.exists(alias_mp4):
+                    os.symlink(os.path.basename(output_path), alias_mp4)
+                    print(f"  Alias symlink:       {alias_mp4} -> {os.path.basename(output_path)}")
+                if not os.path.exists(alias_mp3):
+                    os.symlink(os.path.basename(final_mp3), alias_mp3)
+                    print(f"  Alias symlink:       {alias_mp3} -> {os.path.basename(final_mp3)}")
+            except Exception as err:
+                print(f"  [WARNING] Could not create alias symlink: {err}")
+        elif "fundamentos" in bname:
+            raw_input_bname = os.path.basename(input_path)
+            if raw_input_bname != os.path.basename(output_path):
+                alias_mp4 = os.path.join(out_dir, raw_input_bname)
+                alias_mp3 = os.path.join(out_dir, os.path.splitext(raw_input_bname)[0] + ".mp3")
+                try:
+                    if not os.path.exists(alias_mp4):
+                        os.symlink(os.path.basename(output_path), alias_mp4)
+                        print(f"  Alias symlink:       {alias_mp4} -> {os.path.basename(output_path)}")
+                    if not os.path.exists(alias_mp3):
+                        os.symlink(os.path.basename(final_mp3), alias_mp3)
+                        print(f"  Alias symlink:       {alias_mp3} -> {os.path.basename(final_mp3)}")
+                except Exception as err:
+                    print(f"  [WARNING] Could not create alias symlink: {err}")
 
     print("=================================================================\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Compress video files using standard project settings.")
-    parser.add_argument("input", nargs="?", default="/home/cristina/Documentos/psicosocial segunda.mp4",
-                        help="Path to input video file (default: ~/Documentos/psicosocial segunda.mp4)")
+    parser.add_argument("inputs", nargs="*",
+                        help="Path to input video file(s)")
     parser.add_argument("-o", "--output", default=None,
-                        help="Path to output video file (default: ~/Documentos/Zoom/<input_name>)")
+                        help="Path to output video file (only valid if single input)")
     parser.add_argument("--no-alias", action="store_true",
                         help="Do not create EIR subject aliases (e.g. 20.Psicosocial (2ª).mp4)")
     args = parser.parse_args()
 
-    compress_video_cli(args.input, args.output, create_aliases=not args.no_alias)
+    inputs = args.inputs or ["/home/cristina/Documentos/psicosocial segunda.mp4"]
+    for inp in inputs:
+        out = args.output if len(inputs) == 1 else None
+        compress_video_cli(inp, out, create_aliases=not args.no_alias)
 
 
 if __name__ == "__main__":

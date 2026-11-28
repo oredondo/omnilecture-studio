@@ -320,6 +320,19 @@ class MDLayoutOptimizerGraph:
         callouts_count = len(re.findall(r'(?i)> \[!(NOTE|WARNING|IMPORTANT|TIP|CAUTION|question)\]', combined_text))
         headings_count = len(re.findall(r'(?m)^#{1,4}\s+', combined_text))
 
+        # Detect diagrams and preformatted code blocks
+        max_diagram_chars = 0
+        code_blocks = re.findall(r'```(?:[a-zA-Z0-9_\-]+)?\n(.*?)\n```', combined_text, flags=re.DOTALL)
+        for cb in code_blocks:
+            for l in cb.splitlines():
+                line_len = len(l.rstrip())
+                if line_len > max_diagram_chars:
+                    max_diagram_chars = line_len
+
+        # Also check for box-drawing characters
+        has_box_drawing = bool(re.search(r'[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬►◄▲▼]', combined_text))
+        has_wide_diagrams = max_diagram_chars > 95 or (has_box_drawing and max_diagram_chars > 80)
+
         # Infer title
         inferred_title = self._infer_document_title(raw_texts, md_paths)
 
@@ -334,11 +347,14 @@ class MDLayoutOptimizerGraph:
             tables=tables,
             callouts_count=callouts_count,
             headings_count=headings_count,
+            has_wide_diagrams=has_wide_diagrams,
+            max_diagram_chars=max_diagram_chars,
             inferred_title=inferred_title
         )
 
         logger.info(
-            f"Extracted metrics: {total_words} words, {len(tables)} tables (max {max_cols} cols), wide={has_wide}."
+            f"Extracted metrics: {total_words} words, {len(tables)} tables (max {max_cols} cols), "
+            f"wide={has_wide}, wide_diagrams={has_wide_diagrams} (max {max_diagram_chars} chars)."
         )
 
         return {
@@ -367,19 +383,21 @@ class MDLayoutOptimizerGraph:
                 f"- Total de tablas: {metrics.total_tables}\n"
                 f"- Máximo de columnas en una tabla: {metrics.max_table_columns}\n"
                 f"- Contiene tablas anchas: {metrics.has_wide_tables}\n"
+                f"- Contiene esquemas o diagramas anchos: {metrics.has_wide_diagrams} (máx {metrics.max_diagram_chars} caracteres/línea)\n"
                 f"- Total de avisos/callouts: {metrics.callouts_count}\n"
                 f"- Total de encabezados: {metrics.headings_count}\n\n"
                 f"--- MUESTRA DEL CONTENIDO ---\n{sample_snippet}\n\n"
                 "--- REGLAS CRÍTICAS DE DECISIÓN ---\n"
                 "1. Orientación:\n"
-                "   - 'landscape' (horizontal): Si hay tablas con 5 o más columnas o tablas comparativas muy anchas que desbordarían en vertical.\n"
+                "   - 'dynamic' (adaptativo / páginas mixtas): RECOMENDADO para documentos estructurados o mixtos que combinan texto con tablas anchas (≥ 5 cols) o diagramas anchos (> 95 chars), alternando páginas verticales a 2 columnas para el texto y páginas horizontales para las tablas sin dejar huecos.\n"
+                "   - 'landscape' (horizontal): Si el documento se compone casi en su totalidad de tablas anchas o esquemas de gran formato.\n"
                 "   - 'portrait' (vertical): Si el texto es principalmente listas, párrafos y tablas compactas (≤ 4 columnas).\n"
                 "2. Columnas:\n"
-                "   - 2 columnas: Ideal en 'portrait' si el texto tiene muchas viñetas y pocas tablas anchas (ahorra hasta un 40% de espacio vertical).\n"
-                "   - 1 columna: Si está en 'landscape' con tablas anchas o tablas complejas que ocupan todo el ancho.\n"
-                "3. Márgenes: Usa márgenes estrechos pero imprimibles (6 a 8 mm) para maximizar la superficie útil.\n"
+                "   - 2 columnas: Para orientación 'dynamic' y para 'portrait' cuando el texto sea narrativo y con viñetas, maximizando la compactación.\n"
+                "   - 1 columna: Exclusivamente para 'landscape' puro o documentos muy breves (< 500 palabras).\n"
+                "3. Márgenes: Usa márgenes estrechos pero imprimibles (5.5 a 7 mm) para maximizar la superficie útil.\n"
                 "4. Tipografía: Tamaño base compacto (8.0 a 8.5 pt) y tablas a 7.0 - 7.5 pt.\n"
-                "5. Justificación: Explica detalladamente por qué se elige horizontal/vertical y cómo se optimiza el espacio."
+                "5. Justificación: Explica detalladamente la elección del modo y cómo se optimiza el espacio sin dejar huecos."
             )
             result = structured_llm.invoke(prompt)
             if isinstance(result, LayoutStrategy):
@@ -393,6 +411,15 @@ class MDLayoutOptimizerGraph:
 
         if not layout:
             layout = self._heuristic_layout_strategy(metrics)
+
+        # Enforce consistency and readability guardrails
+        if layout.orientation == "landscape" and (metrics.has_wide_tables or metrics.max_table_columns >= 5 or metrics.has_wide_diagrams):
+            if layout.columns > 1:
+                logger.info("Guardrail applied: Overriding columns from %s to 1 (landscape with wide tables/diagrams).", layout.columns)
+                layout.columns = 1
+        elif "1 columna" in layout.justification.lower() and layout.columns > 1:
+            logger.info("Guardrail applied: Overriding columns from %s to 1 (justification specified 1 column).", layout.columns)
+            layout.columns = 1
 
         return {"layout_strategy": layout.model_dump()}
 
@@ -493,24 +520,46 @@ class MDLayoutOptimizerGraph:
         """Deterministic rule-based layout analyzer used when LLM is unavailable or as fast baseline."""
         margins = MarginsConfig(top_mm=6.5, bottom_mm=6.5, left_mm=7.0, right_mm=7.0)
 
-        if metrics.has_wide_tables or metrics.max_table_columns >= 5:
-            # Wide tables need landscape to avoid horizontal scrolling or cutoffs
-            orientation = "landscape"
-            columns = 1
-            font_size = 8.5
-            table_font_size = 7.2
-            table_strategy = "compact_fit"
-            justification = (
-                f"Se selecciona orientación HORIZONTAL (Landscape) porque el documento contiene {metrics.total_tables} tabla(s) "
-                f"con hasta {metrics.max_table_columns} columnas de información médica densa. "
-                "La orientación horizontal ofrece 297mm de ancho de página, evitando que las celdas se compriman excesivamente "
-                "o que las filas alcancen alturas desproporcionadas."
-            )
-            tips = [
-                "Orientación horizontal para visualización continua de tablas sin cortes",
-                "Tipografía de tablas a 7.2pt con padding ultra-compacto (2.5px)",
-                "Márgenes reducidos a 6.5mm / 7.0mm para maximizar área imprimible"
-            ]
+        if metrics.has_wide_tables or metrics.max_table_columns >= 5 or (metrics.has_wide_diagrams and metrics.max_diagram_chars > 135):
+            if metrics.total_words > 1200:
+                # Dense study notes / mixed compendium: continuous 2-column portrait with inline full-width spans
+                orientation = "portrait"
+                columns = 2
+                font_size = 8.5
+                table_font_size = 8.5
+                table_strategy = "full_width_span"
+                justification = (
+                    "Se selecciona orientación VERTICAL continua con diseño a 2 COLUMNAS y expansión horizontal en línea (span-all). "
+                    "El texto y listas fluyen en dos columnas aprovechando el 100% de cada página sin huecos en blanco, "
+                    "mientras que las tablas anchas y esquemas complejos se expanden al ancho total de la página en la misma hoja."
+                )
+                tips = [
+                    "Diseño continuo a 2 columnas con aprovechamiento del 100% de página",
+                    "Expansión horizontal en línea (span-all) de tablas anchas y diagramas sin saltos de página",
+                    "Márgenes compactos de 6.0mm"
+                ]
+            else:
+                # Short document dominated by wide tables: landscape 1 column
+                orientation = "landscape"
+                columns = 1
+                font_size = 8.5
+                table_font_size = 8.5
+                table_strategy = "compact_fit"
+                reason = (
+                    f"el documento contiene {metrics.total_tables} tabla(s) con hasta {metrics.max_table_columns} columnas"
+                    if (metrics.has_wide_tables or metrics.max_table_columns >= 5)
+                    else f"el documento contiene esquemas y diagramas complejos de gran anchura ({metrics.max_diagram_chars} caracteres/línea)"
+                )
+                justification = (
+                    f"Se selecciona orientación HORIZONTAL (Landscape) porque {reason}. "
+                    "La orientación horizontal ofrece 297mm de ancho de página, evitando que las celdas o esquemas se compriman "
+                    "o queden truncados."
+                )
+                tips = [
+                    "Orientación horizontal para visualización continua de tablas y esquemas sin cortes",
+                    "Tipografía ajustada con padding ultra-compacto",
+                    "Márgenes reducidos a 6.5mm / 7.0mm para maximizar área imprimible"
+                ]
         else:
             # Narrative / bullet text fits well in portrait
             orientation = "portrait"

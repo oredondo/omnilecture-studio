@@ -23,6 +23,7 @@ class TestGUIComponentsImports:
         from gui_components.handwritten_tab import HandwrittenTab
         from gui_components.dictation_tab import DictationTab
         from gui_components.pdf_compiler_tab import PDFCompilerTab
+        from gui_components.topic_synthesis_tab import TopicSynthesisTab
 
         assert hasattr(DialogUtils, "show_info")
         assert hasattr(DialogUtils, "show_error")
@@ -35,6 +36,7 @@ class TestGUIComponentsImports:
         assert hasattr(DictationTab, "set_remote_whisper")
         assert hasattr(EIRNotesTab, "set_remote_whisper")
         assert hasattr(PDFCompilerTab, "on_compile_clicked")
+        assert hasattr(TopicSynthesisTab, "on_start_clicked")
 
     @patch('gi.repository.Gtk.Window')
     def test_main_gui_class(self, mock_window):
@@ -42,7 +44,8 @@ class TestGUIComponentsImports:
              patch('gui_components.eir_notes_tab.EIRNotesTab'), \
              patch('gui_components.handwritten_tab.HandwrittenTab'), \
              patch('gui_components.dictation_tab.DictationTab'), \
-             patch('gui_components.pdf_compiler_tab.PDFCompilerTab'):
+             patch('gui_components.pdf_compiler_tab.PDFCompilerTab'), \
+             patch('gui_components.topic_synthesis_tab.TopicSynthesisTab'):
             from gui import ZoomRecorderGUI
             app = ZoomRecorderGUI()
             assert app is not None
@@ -122,4 +125,65 @@ class TestGUIComponentsImports:
         assert 39.5 <= elapsed_resumed <= 41.5
         dict_tab._update_timer()
         dict_tab.timer_label.set_text.assert_called_with("00:00:40")
+
+    @patch('gi.repository.Gtk.Window')
+    def test_topic_synthesis_tab_options(self, mock_window):
+        from gui_components.topic_synthesis_tab import TopicSynthesisTab
+        tab = TopicSynthesisTab(parent_window=mock_window)
+        assert hasattr(tab, "combo_solution")
+        assert hasattr(tab, "combo_font")
+        assert hasattr(tab, "combo_orient")
+        assert hasattr(tab, "combo_cols")
+        assert hasattr(tab, "chk_compile_pdf")
+        assert hasattr(tab, "grid_pdf_opts")
+
+        # Test toggle disables/enables options grid
+        tab.chk_compile_pdf.set_active(False)
+        assert not tab.grid_pdf_opts.get_sensitive()
+        tab.chk_compile_pdf.set_active(True)
+        assert tab.grid_pdf_opts.get_sensitive()
+
+    def test_recorder_tab_compression_state_protection(self):
+        from gui_components.recorder_tab import RecorderTab
+        tab = RecorderTab.__new__(RecorderTab)
+        tab.is_recording = False
+        tab.is_waiting_zoom = False
+        tab.is_processing = True
+        tab.btn_stop = MagicMock()
+        tab.btn_record = MagicMock()
+        tab.radio_auto = MagicMock()
+        tab.radio_manual = MagicMock()
+        tab.status_label = MagicMock()
+        tab.detector = MagicMock()
+
+        # While is_processing is True:
+        # 1. on_stop_clicked should ignore
+        tab.on_stop_clicked(None)
+        tab.btn_stop.set_sensitive.assert_not_called()
+
+        # 2. on_record_clicked should ignore
+        tab.on_record_clicked(None)
+        tab.btn_record.set_sensitive.assert_not_called()
+
+        # 3. poll_zoom_status should return False
+        assert tab.poll_zoom_status() is False
+
+    def test_recorder_tab_poll_zoom_ends_call_safely(self):
+        from gui_components.recorder_tab import RecorderTab
+        tab = RecorderTab.__new__(RecorderTab)
+        tab.is_recording = True
+        tab.is_waiting_zoom = True
+        tab.is_processing = False
+        tab.status_label = MagicMock()
+        tab.detector = MagicMock()
+        tab.detector.is_meeting_active.return_value = False
+        tab.stop_recording_session_and_process = MagicMock()
+
+        # When meeting ends, poll_zoom_status must return False and set is_waiting_zoom to False
+        res = tab.poll_zoom_status()
+        assert res is False
+        assert tab.is_waiting_zoom is False
+        tab.stop_recording_session_and_process.assert_called_once()
+
+
 

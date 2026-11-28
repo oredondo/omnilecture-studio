@@ -27,7 +27,7 @@ Build a multi-purpose automation utility tailored for Linux desktop environments
    * **Speech-to-Text Transcription**: Transcribes student voice dictation audio files (`.wav`, `.mp3`, `.flac`, `.ogg`) directly using remote Leria Whisper API or local offline Whisper IA (`faster-whisper`).
    * **Noise & Silence Filtering**: Automatically filters out ambient background noise (FFT denoiser `afftdn` + speech bandpass 100Hz-4000Hz) and strips pauses (`silenceremove`).
    * **Ultra-Light MP3 Encoding**: Compresses speech audio down to mono 32 kbps (22.05 kHz) for minimal file size.
-   * **AI Formatting & Structuring**: Cleans phonetic errors, spoken punctuation, and hesitation words; normalizes and reconstructs spelled-out authors/acronyms without leaving literal letter-by-letter hyphens; generates a mandatory initial simple outline (`## Esquema General de Contenidos`); and formats requested/comparative Markdown tables with hierarchical points and subpoints (`<br>• ` / `<br>  - `) inside columns while strictly preventing table content duplication elsewhere in the notes.
+   * **AI Formatting & Structuring**: Cleans phonetic errors, spoken punctuation, and hesitation words; normalizes and reconstructs spelled-out authors/acronyms without leaving literal letter-by-letter hyphens; starts directly with thematic sections (without initial outline clutter); and formats requested/comparative Markdown tables with hierarchical points and subpoints (`<br>• ` / `<br>  - `) inside columns while strictly preventing table content duplication elsewhere in the notes.
 
 ---
 

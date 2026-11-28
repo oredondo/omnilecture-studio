@@ -183,8 +183,8 @@ class TestVoiceDictationNotesGenerator:
     def test_dictation_prompt_empirical_rules(self):
         from pipeline.prompts import DICTATION_NOTES_PROMPT
         assert "ELIMINACIÓN TOTAL DE COMANDOS DE VOZ" in DICTATION_NOTES_PROMPT
-        assert "ESQUEMA CLÁSICO Y SIMPLE POR PUNTOS Y SUBPUNTOS" in DICTATION_NOTES_PROMPT
-        assert "## Esquema General de Contenidos" in DICTATION_NOTES_PROMPT
+        assert "DESARROLLO DIRECTO DE CONTENIDOS Y ORDEN SECUENCIAL" in DICTATION_NOTES_PROMPT
+        assert "PROHIBIDO INCLUIR ESQUEMA O ÍNDICE INICIAL" in DICTATION_NOTES_PROMPT
         assert "PUNTOS Y SUBPUNTOS DENTRO DE LAS COLUMNAS" in DICTATION_NOTES_PROMPT
         assert "<br>" in DICTATION_NOTES_PROMPT
         assert (
@@ -195,6 +195,17 @@ class TestVoiceDictationNotesGenerator:
         assert "PROHIBIDO DEJAR `A-B-C-D` EN LOS APUNTES" in DICTATION_NOTES_PROMPT
         assert "CORRECCIÓN FONÉTICA" in DICTATION_NOTES_PROMPT
         assert "ESTRUCTURA Y FORMATO" in DICTATION_NOTES_PROMPT
+
+    def test_remove_outline_section(self):
+        from pipeline.dictation_chunker import DictationAssembler
+        text = (
+            "# Título\n\n## Esquema General de Contenidos\n\n"
+            "1. Punto 1\n   - Sub A\n\n---\n\n## 1. Punto 1\n\nContenido"
+        )
+        cleaned = DictationAssembler.remove_outline_section(text)
+        assert "## Esquema General de Contenidos" not in cleaned
+        assert "## 1. Punto 1" in cleaned
+        assert "# Título" in cleaned
 
 
 class TestDictationPreprocessor:

@@ -31,15 +31,19 @@ from gui_components.eir_notes_tab import EIRNotesTab
 from gui_components.handwritten_tab import HandwrittenTab
 from gui_components.dictation_tab import DictationTab
 from gui_components.pdf_compiler_tab import PDFCompilerTab
+from gui_components.topic_synthesis_tab import TopicSynthesisTab
 
 # Setup Logging
+_handlers = [logging.StreamHandler(sys.stdout)]
+try:
+    _handlers.append(logging.FileHandler(config.LOG_FILE))
+except Exception as e:
+    sys.stderr.write(f"Warning: could not open log file {config.LOG_FILE}: {e}\n")
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler(config.LOG_FILE)
-    ]
+    handlers=_handlers
 )
 logger = logging.getLogger("ZoomRecorderGUI")
 
@@ -111,6 +115,10 @@ class ZoomRecorderGUI(Gtk.Window):
         self.pdf_compiler_tab = PDFCompilerTab(parent_window=self)
         self.notebook.append_page(self.pdf_compiler_tab, Gtk.Label(label="Compilador PDF"))
 
+        # Tab 6: Síntesis y Esquemas
+        self.synthesis_tab = TopicSynthesisTab(parent_window=self)
+        self.notebook.append_page(self.synthesis_tab, Gtk.Label(label="Síntesis y Esquemas"))
+
     def _update_whisper_toggle_label(self, is_remote: bool):
         if is_remote:
             self.btn_whisper_toggle.set_label("🌐 Whisper Remoto")
@@ -156,19 +164,27 @@ class ZoomRecorderGUI(Gtk.Window):
             confirm = DialogUtils.ask_confirmation(
                 self,
                 "Grabación en curso",
-                "Hay una grabación activa. ¿Deseas detenerla y salir?"
+                "Hay una grabación activa.\n¿Deseas detener la grabación y salir?\n\n(Los archivos temporales se conservarán para recuperarlos con recover.py)"
             )
             if confirm:
-                self.recorder_tab.stop_recording_session_and_process()
+                if self.recorder_tab.video_recorder:
+                    self.recorder_tab.video_recorder.stop()
+                if self.recorder_tab.audio_recorder:
+                    self.recorder_tab.audio_recorder.stop()
+                self.recorder_tab.is_recording = False
                 return False
             return True
 
         if self.recorder_tab.is_processing:
-            DialogUtils.show_error(
+            confirm = DialogUtils.ask_confirmation(
                 self,
-                "Procesamiento en curso",
-                "Espere a que finalice la compresión antes de cerrar."
+                "Compresión en curso",
+                "Se está comprimiendo una grabación en segundo plano.\nSi sales ahora, la compresión se cancelará pero los archivos temporales se conservarán.\n\n¿Estás seguro de que deseas salir?"
             )
+            if confirm:
+                if hasattr(self.recorder_tab, "processor") and self.recorder_tab.processor:
+                    self.recorder_tab.processor.abort()
+                return False
             return True
 
         if (self.eir_tab.is_running_pipeline or

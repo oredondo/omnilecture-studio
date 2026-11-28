@@ -270,40 +270,28 @@ class DictationAssembler:
         return merged
 
     @classmethod
-    def format_classic_outline(cls, md_text: str) -> str:
-        """Ensures ## Esquema General de Contenidos is formatted as a classic vertical outline
-        with numbered main points and indented bullet subpoints."""
+    def remove_outline_section(cls, md_text: str) -> str:
+        """Removes any ## Esquema General de Contenidos section if present."""
         if not md_text:
             return ""
         pattern = re.compile(
-            r"(^##\s+Esquema\s+General\s+de\s+Contenidos\s*\n+)(.*?)(?=\n+(?:---|\#\#\s+))",
-            re.MULTILINE | re.DOTALL
+            r"(^|\n)##\s+Esquema\s+General\s+de\s+Contenidos\s*\n+.*?(?=\n+(?:---|\#\#\s+)|\Z)",
+            re.DOTALL
         )
+        cleaned = pattern.sub(r"\1", md_text)
+        # Clean up any leftover duplicate divider right after title
+        cleaned = re.sub(r'(^#\s+[^\n]+\n+)(?:---\s*\n+)+', r'\1', cleaned)
+        return cleaned
 
-        def repl(match):
-            header = match.group(1)
-            body = match.group(2).strip()
-            new_lines = []
-            for line in body.splitlines():
-                m = re.match(r"^(\s*\d+\.\s+\*\*[^*]+\*\*(?:[^(\n]*?))\s*\((.+)\)\.?\s*$", line)
-                if m:
-                    main_point = m.group(1).strip().rstrip(":")
-                    subs_raw = m.group(2).strip().rstrip(".")
-                    subs = cls._split_outline_subpoints(subs_raw)
-                    new_lines.append(main_point)
-                    for sub in subs:
-                        s_clean = sub[0].upper() + sub[1:] if sub else sub
-                        new_lines.append(f"   - {s_clean}")
-                else:
-                    new_lines.append(line)
-            return header + "\n".join(new_lines)
-
-        return pattern.sub(repl, md_text, count=1)
+    @classmethod
+    def format_classic_outline(cls, md_text: str) -> str:
+        """Deprecated outline formatter: strips ## Esquema General de Contenidos."""
+        return cls.remove_outline_section(md_text)
 
     @classmethod
     def clean_generated_markdown(cls, md_text: str) -> str:
         """Removes any leftover parenthetical letter-by-letter spellings (e.g. '(C-A-P-L-A-N)'),
-        formats the initial outline into classic points and subpoints, and normalizes spacing."""
+        removes the initial outline section, and normalizes spacing."""
         if not md_text:
             return ""
         cleaned = md_text
@@ -313,7 +301,7 @@ class DictationAssembler:
             '',
             cleaned
         )
-        cleaned = cls.format_classic_outline(cleaned)
+        cleaned = cls.remove_outline_section(cleaned)
         # Ensure clean spacing around headers
         cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
         return cleaned.strip()

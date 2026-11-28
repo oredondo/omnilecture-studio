@@ -84,48 +84,64 @@ class PDFCompilerTab(Gtk.Box):
         grid_cfg = Gtk.Grid(row_spacing=8, column_spacing=15)
         box_cfg.pack_start(grid_cfg, False, False, 0)
 
+        # Compaction Solution Selector
+        lbl_solution = Gtk.Label(label="Modo de Compactación:")
+        lbl_solution.set_xalign(0)
+        grid_cfg.attach(lbl_solution, 0, 0, 1, 1)
+
+        self.combo_solution = Gtk.ComboBoxText()
+        self.combo_solution.append("compact_2col_adaptive", "Ultra-Compacto 2 Columnas (Orientación Dinámica: Vertical + Horizontal) [Recomendado]")
+        self.combo_solution.append("auto", "Automático Estándar")
+        self.combo_solution.append("custom", "Personalizado")
+        self.combo_solution.set_active(0)
+        self.combo_solution.connect("changed", self._on_solution_changed)
+        grid_cfg.attach(self.combo_solution, 1, 0, 1, 1)
+
         # Orientation Selector
         lbl_orient = Gtk.Label(label="Orientación del Papel:")
         lbl_orient.set_xalign(0)
-        grid_cfg.attach(lbl_orient, 0, 0, 1, 1)
+        grid_cfg.attach(lbl_orient, 0, 1, 1, 1)
 
         self.combo_orient = Gtk.ComboBoxText()
-        self.combo_orient.append("auto", "Automático (Evaluación Inteligente LangGraph)")
-        self.combo_orient.append("portrait", "Forzar Vertical (Portrait)")
-        self.combo_orient.append("landscape", "Forzar Horizontal (Landscape)")
+        self.combo_orient.append("dynamic", "Automático Dinámico (Alterna Vertical y Horizontal para tablas anchas) [Recomendado]")
+        self.combo_orient.append("auto", "Automático Estándar (Evalúa mejor orientación global)")
+        self.combo_orient.append("portrait", "Forzar Todo Vertical (Portrait)")
+        self.combo_orient.append("landscape", "Forzar Todo Horizontal (Landscape - Para tablas muy anchas)")
         self.combo_orient.set_active(0)
-        grid_cfg.attach(self.combo_orient, 1, 0, 1, 1)
+        grid_cfg.attach(self.combo_orient, 1, 1, 1, 1)
 
         # Columns Selector
         lbl_cols = Gtk.Label(label="Columnas de Texto:")
         lbl_cols.set_xalign(0)
-        grid_cfg.attach(lbl_cols, 0, 1, 1, 1)
+        grid_cfg.attach(lbl_cols, 0, 2, 1, 1)
 
         self.combo_cols = Gtk.ComboBoxText()
+        self.combo_cols.append("2", "2 Columnas (Ultra-compacto de alta densidad)")
         self.combo_cols.append("auto", "Automático (1 col o 2 col según densidad)")
         self.combo_cols.append("1", "1 Columna")
-        self.combo_cols.append("2", "2 Columnas (Ultra-compacto tipo revista/chuleta)")
         self.combo_cols.set_active(0)
-        grid_cfg.attach(self.combo_cols, 1, 1, 1, 1)
+        grid_cfg.attach(self.combo_cols, 1, 2, 1, 1)
 
         # Font Size Selector
         lbl_font = Gtk.Label(label="Tamaño de Letra:")
         lbl_font.set_xalign(0)
-        grid_cfg.attach(lbl_font, 0, 2, 1, 1)
+        grid_cfg.attach(lbl_font, 0, 3, 1, 1)
 
         self.combo_font = Gtk.ComboBoxText()
         self.combo_font.append("small", "Pequeña (~8.5pt - Compacto / Estudio [Recomendado])")
         self.combo_font.append("ultra_small", "Super Pequeña (~7.2pt - Ultra-compacto / Chuleta)")
         self.combo_font.append("normal", "Normal (~9.5pt - Lectura estándar)")
+        self.combo_font.append("large", "Grande (~10.5pt - Lectura cómoda)")
+        self.combo_font.append("extra_large", "Muy Grande (~11.0pt - Mayor legibilidad)")
         self.combo_font.set_active(0)
-        grid_cfg.attach(self.combo_font, 1, 2, 1, 1)
+        grid_cfg.attach(self.combo_font, 1, 3, 1, 1)
 
         # LLM organization toggle
         self.chk_organize = Gtk.CheckButton(
             label="Organizar contenido con IA (más lento). Activar solo si las notas están desordenadas."
         )
         self.chk_organize.set_active(False)
-        grid_cfg.attach(self.chk_organize, 0, 3, 2, 1)
+        grid_cfg.attach(self.chk_organize, 0, 4, 2, 1)
 
         # Action Button
         self.btn_compile = Gtk.Button(label="Generar PDF Optimizado")
@@ -207,6 +223,15 @@ class PDFCompilerTab(Gtk.Box):
             self.lbl_selected_summary.set_text(f"{count} archivos seleccionados")
             self.btn_compile.set_sensitive(True)
 
+    def _on_solution_changed(self, combo):
+        sol_id = combo.get_active_id()
+        if sol_id == "compact_2col_adaptive":
+            self.combo_orient.set_active_id("dynamic")
+            self.combo_cols.set_active_id("2")
+        elif sol_id == "auto":
+            self.combo_orient.set_active_id("dynamic")
+            self.combo_cols.set_active_id("auto")
+
     def on_compile_clicked(self, widget):
         if not self.selected_files or self.is_running:
             return
@@ -220,8 +245,11 @@ class PDFCompilerTab(Gtk.Box):
         self.progress_bar.set_text("Iniciando análisis...")
         self.progress_bar.show()
 
+        sol_id = self.combo_solution.get_active_id()
+        compaction_mode = sol_id if sol_id in ("compact_2col_adaptive", "standard") else None
+
         orient_id = self.combo_orient.get_active_id()
-        force_orient = None if orient_id == "auto" else orient_id
+        force_orient = orient_id if orient_id in ("dynamic", "portrait", "landscape") else None
 
         cols_id = self.combo_cols.get_active_id()
         force_cols = None if cols_id == "auto" else int(cols_id)
@@ -233,7 +261,7 @@ class PDFCompilerTab(Gtk.Box):
 
         threading.Thread(
             target=self._compile_worker,
-            args=(list(self.selected_files), force_orient, force_cols, font_size_mode, organize),
+            args=(list(self.selected_files), force_orient, force_cols, font_size_mode, organize, compaction_mode),
             daemon=True
         ).start()
 
@@ -243,7 +271,8 @@ class PDFCompilerTab(Gtk.Box):
         force_orient: str | None,
         force_cols: int | None,
         font_size_mode: str | None = None,
-        organize: bool = True
+        organize: bool = True,
+        compaction_mode: str | None = None
     ):
         def progress_cb(message: str, progress: float):
             GLib.idle_add(self._update_ui, message, progress)
@@ -256,7 +285,8 @@ class PDFCompilerTab(Gtk.Box):
                 force_columns=force_cols,
                 font_size_mode=font_size_mode,
                 organize=organize,
-                status_callback=progress_cb
+                status_callback=progress_cb,
+                compaction_mode=compaction_mode
             )
             GLib.idle_add(self._on_complete, True, pdf_path, strategy)
         except Exception as e:
@@ -283,7 +313,9 @@ class PDFCompilerTab(Gtk.Box):
             font_labels = {
                 "normal": "Normal (~9.5pt)",
                 "small": "Pequeña (~8.5pt)",
-                "ultra_small": "Super Pequeña (~7.2pt)"
+                "ultra_small": "Super Pequeña (~7.2pt)",
+                "large": "Grande (~10.5pt)",
+                "extra_large": "Muy Grande (~11.0pt)",
             }
             font_label = font_labels.get(strategy.font_size_preset, f"{strategy.font_size_pt}pt")
             status_text = (

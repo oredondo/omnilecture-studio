@@ -1,4 +1,5 @@
 import re
+import html
 import logging
 from markdown_it import MarkdownIt
 from pipeline.pdf_compiler.schemas import LayoutStrategy
@@ -18,9 +19,265 @@ class HTMLGenerator:
         from pipeline.pdf_compiler.md_utils import preprocess_markdown
         raw_html = self.md_parser.render(preprocess_markdown(markdown_text))
         processed_html = self._post_process_html(raw_html, strategy)
+
+        # Sanitize and ensure all HTML tags (like <table>, <div>, etc.) are strictly closed,
+        # clean accidental empty rows or divider lines, and wrap tables for multi-column layout.
+        try:
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(processed_html, "html.parser")
+
+            for table in soup.find_all("table"):
+                is_nested = table.find_parent("table") is not None
+
+                # Strip inline styles on raw HTML tables/cells so our high-density CSS applies uniformly
+                if table.has_attr("style"):
+                    del table["style"]
+                for el in table.find_all(["thead", "tbody", "tr", "th", "td"]):
+                    if el.find_parent("table") == table and el.has_attr("style"):
+                        del el["style"]
+
+                # Clean any <hr> inside table cells
+                for hr in table.find_all("hr"):
+                    hr.decompose()
+
+                # Clean any empty or accidental divider rows in table
+                for tr in table.find_all("tr"):
+                    if tr.find_parent("table") != table:
+                        continue
+                    cells = tr.find_all(["th", "td"], recursive=False)
+                    if not cells:
+                        tr.decompose()
+                        continue
+                    cell_texts = [c.get_text(strip=True) for c in cells]
+                    has_media = any(c.find_all(["img", "svg", "table"]) for c in cells)
+                    if not has_media:
+                        is_empty_row = all(txt == "" for txt in cell_texts)
+                        is_dash_row = all(re.match(r"^[-—–_\s]*$", txt) for txt in cell_texts)
+                        if is_empty_row or (is_dash_row and (tr.parent.name == "tbody" or tr.find_parent("tbody"))):
+                            tr.decompose()
+
+                # Promote large nested subtables (>450 chars) inside a top-level table row into an
+                # immediately following full-width <tr class="subtable-row"><td colspan="N"> row so
+                # the parent row's other columns don't stretch with blank space and the subtable gets 100% width.
+                direct_rows = [r for r in table.find_all("tr") if r.find_parent("table") == table]
+                num_cols = max((len(r.find_all(["th", "td"], recursive=False)) for r in direct_rows), default=0)
+                if not is_nested and num_cols >= 3:
+                    for r in list(direct_rows):
+                        cells = r.find_all(["th", "td"], recursive=False)
+                        for c in cells:
+                            nested_tables = [nt for nt in c.find_all("table", recursive=False) if len(nt.get_text(strip=True)) > 300]
+                            if not nested_tables:
+                                continue
+                            # Check remaining text in cell if nested tables are promoted
+                            rem_chars = len(c.get_text(strip=True)) - sum(len(nt.get_text(strip=True)) for nt in nested_tables)
+                            if rem_chars < 80:
+                                continue
+                            sub_tr = soup.new_tag("tr", **{"class": ["subtable-row"]})
+                            sub_td = soup.new_tag("td", colspan=str(num_cols), **{"class": ["subtable-cell"]})
+                            sub_tr.append(sub_td)
+                            for nt in nested_tables:
+                                # Also check if there is a short title line immediately preceding nt (after a <br>)
+                                title_nodes = []
+                                curr_prev = nt.previous_sibling
+                                while curr_prev is not None and getattr(curr_prev, "name", None) == "br":
+                                     prev_br = curr_prev
+                                     curr_prev = curr_prev.previous_sibling
+                                     prev_br.decompose()
+                                temp_nodes = []
+                                while curr_prev is not None and getattr(curr_prev, "name", None) != "br" and getattr(curr_prev, "name", None) != "table":
+                                    temp_nodes.append(curr_prev)
+                                    curr_prev = curr_prev.previous_sibling
+                                joined_title = "".join(n.get_text() if hasattr(n, "get_text") else str(n) for n in reversed(temp_nodes)).strip()
+                                if temp_nodes and len(joined_title) < 120 and any(k in joined_title.lower() for k in ("subtabla", "minitabla", "tabla", "secuencia", "test de", "cronología")):
+                                    title_div = soup.new_tag("div", **{"class": ["subtable-title"]})
+                                    for tn in reversed(temp_nodes):
+                                        title_div.append(tn.extract())
+                                    sub_td.append(title_div)
+                                sub_td.append(nt.extract())
+                            r.insert_after(sub_tr)
+
+                # Recompute direct_rows excluding colspan subtable rows for <colgroup> sizing
+                direct_rows = [r for r in table.find_all("tr") if r.find_parent("table") == table and "subtable-row" not in (r.get("class") or [])]
+                if num_cols >= 2 and not table.find("colgroup", recursive=False):
+                    col_text_lens = [0] * num_cols
+                    for r in direct_rows:
+                        cells = r.find_all(["th", "td"], recursive=False)
+                        if len(cells) == num_cols:
+                            for j, c in enumerate(cells):
+                                t_len = len(c.get_text(" ", strip=True))
+                                if c.find("table") is not None:
+                                    t_len += 900
+                                col_text_lens[j] += t_len
+
+                    min_floor_map = {2: 18.0, 3: 13.5, 4: 11.0, 5: 9.5}
+                    min_floor = min_floor_map.get(num_cols, max(7.0, 52.0 / num_cols))
+                    rem_pct = max(0.0, 100.0 - num_cols * min_floor)
+                    weights = [max(l, 25) ** 0.62 for l in col_text_lens]
+                    total_w = sum(weights) or 1.0
+
+                    colgroup = soup.new_tag("colgroup")
+                    for w in weights:
+                        col_pct = min_floor + rem_pct * (w / total_w)
+                        col_tag = soup.new_tag("col", style=f"width: {col_pct:.1f}%;")
+                        colgroup.append(col_tag)
+                    table.insert(0, colgroup)
+
+                existing_classes = table.get("class", [])
+                if isinstance(existing_classes, str):
+                    existing_classes = existing_classes.split()
+                else:
+                    existing_classes = list(existing_classes)
+
+                if "content-table" not in existing_classes:
+                    existing_classes.append("content-table")
+
+                if is_nested:
+                    if "nested-table" not in existing_classes:
+                        existing_classes.append("nested-table")
+                    table["class"] = existing_classes
+                    continue
+
+                # Top-level table analysis:
+                max_cols = num_cols
+                max_cell_len = 0
+                for r in direct_rows:
+                    cells = r.find_all(["th", "td"], recursive=False)
+                    for c in cells:
+                        max_cell_len = max(max_cell_len, len(c.get_text()))
+
+                total_text_len = len(table.get_text())
+                has_nested = table.find("table") is not None
+                is_dynamic = strategy.orientation in ("dynamic", "adaptive", "mixed")
+
+                # In multi-column mode:
+                # Compact 2-column study tables flow vertically inside a single column.
+                # Tables with >= 3 columns, nested tables, or cells > 140 chars expand
+                # horizontally across the full page width inline (column-span: all)
+                # without forcing page breaks or splitting table headers across columns.
+                is_large = (
+                    max_cols >= 3 or
+                    has_nested or
+                    max_cell_len > 140 or
+                    total_text_len > 380
+                )
+
+                if max_cols >= 6:
+                    if "table-cols-6plus" not in existing_classes:
+                        existing_classes.append("table-cols-6plus")
+                if max_cols >= 7:
+                    if "table-cols-7plus" not in existing_classes:
+                        existing_classes.append("table-cols-7plus")
+
+                if strategy.columns > 1 and (
+                    strategy.table_strategy == "full_width_span" or is_large
+                ):
+                    if is_large and "table-span-all" not in existing_classes:
+                        existing_classes.append("table-span-all")
+
+                table["class"] = existing_classes
+
+                # Wrap top-level table in a block container for inline full-width column-spanning
+                wrapper = soup.new_tag("div")
+                wrapper_classes = ["table-container"]
+                if "table-span-all" in existing_classes:
+                    wrapper_classes.append("table-span-all")
+                wrapper["class"] = wrapper_classes
+                table.wrap(wrapper)
+
+            # Remove redundant <hr> immediately adjacent to tables or headings
+            for hr in soup.find_all("hr"):
+                prev = hr.find_previous_sibling()
+                next_sib = hr.find_next_sibling()
+
+                prev_is_table = prev is not None and (
+                    prev.name == "table" or 
+                    (prev.name == "div" and any(c in prev.get("class", []) for c in ["table-container", "content-table"]))
+                )
+                next_is_table_or_heading = next_sib is not None and (
+                    next_sib.name in ["table", "h1", "h2", "h3", "h4"] or
+                    (next_sib.name == "div" and any(c in next_sib.get("class", []) for c in ["table-container", "content-table"]))
+                )
+
+                if prev_is_table or next_is_table_or_heading or hr.find_parent("table") is not None:
+                    hr.decompose()
+
+            # In multi-column mode, span main H1 titles and headings that immediately precede
+            # a full-width table or diagram so they don't sit in the left column with a blank right half
+            if strategy.columns > 1:
+                top_elements = [el for el in soup.children if getattr(el, "name", None) is not None]
+                for el in top_elements:
+                    if el.name == "h1":
+                        cls = list(el.get("class", []))
+                        if "heading-span-all" not in cls:
+                            cls.append("heading-span-all")
+                            el["class"] = cls
+
+                def is_span_all_el(el):
+                    cls = el.get("class", [])
+                    if isinstance(cls, str):
+                        cls = cls.split()
+                    return any(c in cls for c in ("table-span-all", "diagram-span-all", "heading-span-all", "document-separator"))
+
+                # Propagate span-all backwards to immediately preceding headings (and short intro lines)
+                for idx in range(len(top_elements) - 2, -1, -1):
+                    curr = top_elements[idx]
+                    nxt = top_elements[idx + 1]
+                    nxt_cls = nxt.get("class", [])
+                    if isinstance(nxt_cls, str):
+                        nxt_cls = nxt_cls.split()
+                    nxt_spans = any(c in nxt_cls for c in ("table-span-all", "diagram-span-all", "heading-span-all"))
+                    if not nxt_spans:
+                        continue
+                    if curr.name in ("h1", "h2", "h3", "h4"):
+                        cls = list(curr.get("class", []))
+                        if "heading-span-all" not in cls:
+                            cls.append("heading-span-all")
+                            curr["class"] = cls
+                    elif curr.name == "p" and len(curr.get_text(strip=True)) < 180 and idx > 0 and top_elements[idx - 1].name in ("h1", "h2", "h3", "h4"):
+                        cls = list(curr.get("class", []))
+                        if "heading-span-all" not in cls:
+                            cls.append("heading-span-all")
+                            curr["class"] = cls
+
+                # Also span any tiny 1-2 line block (< 220 chars) sandwiched between two span-all elements
+                # so it doesn't sit in the left column with an empty right column and a vertical rule line
+                for idx in range(1, len(top_elements) - 1):
+                    curr = top_elements[idx]
+                    if is_span_all_el(curr):
+                        continue
+                    if is_span_all_el(top_elements[idx - 1]) and is_span_all_el(top_elements[idx + 1]):
+                        if len(curr.get_text(strip=True)) < 220:
+                            cls = list(curr.get("class", []))
+                            if "heading-span-all" not in cls:
+                                cls.append("heading-span-all")
+                                curr["class"] = cls
+
+            # Single continuous multi-column container so 2-column vertical text and
+            # full-width horizontal tables/diagrams share pages with 0% blank space
+            container = soup.new_tag("div", **{"class": "content-container"})
+            for child in list(soup.children):
+                container.append(child)
+            processed_html = str(container)
+
+        except Exception as e:
+            logger.warning(f"Error sanitizing HTML with BeautifulSoup: {e}")
+
         css = self._build_css(strategy)
 
-        font_label = "NORMAL" if strategy.font_size_preset == "normal" else ("SUPER PEQUEÑA" if strategy.font_size_preset == "ultra_small" else "PEQUEÑA")
+        badge_font_map = {
+            "ultra_small": "SUPER PEQUEÑA",
+            "small": "PEQUEÑA",
+            "normal": "NORMAL",
+            "large": "GRANDE (10.5pt)",
+            "extra_large": "MUY GRANDE (11pt)",
+        }
+        font_label = badge_font_map.get(strategy.font_size_preset, f"{strategy.font_size_pt}pt".upper())
+        if strategy.orientation in ("dynamic", "adaptive", "mixed"):
+            orient_label = "ADAPTATIVO DINÁMICO (VERT/HORIZ)"
+        else:
+            orient_label = strategy.orientation.upper()
+        badge_text = f"{orient_label} · {strategy.columns} COL · LETRA {font_label}"
+
         full_html = f"""<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -33,11 +290,9 @@ class HTMLGenerator:
 <body>
 <div class="document-header">
     <div class="header-title">{strategy.title}</div>
-    <div class="header-badge">{strategy.orientation.upper()} · {strategy.columns} COL · LETRA {font_label}</div>
+    <div class="header-badge">{badge_text}</div>
 </div>
-<div class="content-container">
 {processed_html}
-</div>
 </body>
 </html>"""
         return full_html
@@ -86,32 +341,89 @@ class HTMLGenerator:
 
         html_content = re.sub(callout_pattern, callout_replacer, html_content, flags=re.DOTALL | re.IGNORECASE)
 
-        # 2. Mark tables for full-width span if in multi-column mode
-        def table_tagger(match):
-            table_html = match.group(0)
-            col_count = len(re.findall(r'<th\b', table_html))
-            classes = ["content-table"]
-            if strategy.columns > 1:
-                if strategy.table_strategy == "full_width_span" or col_count >= 4:
-                    classes.append("table-span-all")
-            return f'<table class="{" ".join(classes)}">'
+        # 2. Style star tags (★, ★★) as highlighted badges outside <pre> blocks
+        # Protect <pre> blocks first so monospace character grids are never shifted by badge text/padding
+        pre_placeholders = []
+        def save_pre(m):
+            pre_placeholders.append(m.group(0))
+            return f"__PRE_BLOCK_{len(pre_placeholders) - 1}__"
 
-        html_content = re.sub(r'<table>', table_tagger, html_content)
-
-        # 3. Style star tags (★, ★★) as highlighted badges
-        # Single pass so '★★' is not re-matched by the '★' rule; swallow a literal "EIR" after the star(s)
+        html_content = re.sub(r'<pre(?:\s+[^>]*)?>.*?</pre>', save_pre, html_content, flags=re.DOTALL)
         html_content = re.sub(
             r'(★{1,2})(?:\s*EIR\b)?',
             lambda m: ('<span class="star-badge double-star">★★ EIR</span>' if len(m.group(1)) == 2
                        else '<span class="star-badge single-star">★ EIR</span>'),
             html_content,
         )
+        for idx, orig_pre in enumerate(pre_placeholders):
+            html_content = html_content.replace(f"__PRE_BLOCK_{idx}__", orig_pre)
+
+        # 4. Process and style code blocks and ASCII / Unicode diagrams
+        def pre_tagger(match):
+            inner_content = match.group(2) or ""
+
+            # Unescape HTML entities inside inner_content to analyze line lengths and characters
+            plain_text = html.unescape(re.sub(r'<[^>]+>', '', inner_content))
+            lines = [l.rstrip() for l in plain_text.splitlines() if l.strip()]
+            max_line_len = max((len(l) for l in lines), default=0)
+
+            # Check if it contains box-drawing, tree branches or diagrammatic arrows/symbols
+            is_diagram = bool(re.search(r'[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬►◄▲▼→←↑↓↔↕]', plain_text))
+            if not is_diagram and len(lines) >= 2:
+                # Also detect ASCII trees or timeline bars using +, -, |, \, /
+                is_diagram = (
+                    bool(re.search(r'^\s*[\+\-\|]{1,3}\s+', plain_text, re.MULTILINE)) or
+                    bool(re.search(r'(\|[ \t]*[-=]{2,}[ \t]*\|)|(\+[ \t]*[-=]{2,}[ \t]*\+)|(--+>)|(==+>)', plain_text))
+                )
+
+            classes = ["content-pre"]
+            if is_diagram:
+                classes.append("diagram-block")
+
+            is_landscape = strategy.orientation == "landscape"
+
+            # Determine base font size for diagrams: minimum selected font size
+            default_pre_font_pt = getattr(strategy, "diagram_font_size_pt", None) or strategy.font_size_pt
+
+            # Usable page width
+            page_width_mm = 297.0 if is_landscape else 210.0
+            avail_width_mm = page_width_mm - strategy.margins_mm.left_mm - strategy.margins_mm.right_mm - 5.0
+            avail_width_pt = avail_width_mm * 2.83465
+
+            # In multi-column mode, determine if diagram needs full page width (span-all)
+            col_width_pt = (avail_width_pt - 5.5 * 2.83465) / strategy.columns if strategy.columns > 1 else avail_width_pt
+            single_col_max_chars = int(col_width_pt / (default_pre_font_pt * 0.9 * 0.605))
+
+            if strategy.columns > 1 and max_line_len > single_col_max_chars:
+                classes.append("diagram-span-all")
+
+            # Width available for this element (accounting for 16pt horizontal padding/border)
+            effective_avail_pt = (avail_width_pt if ("diagram-span-all" in classes or strategy.columns == 1) else col_width_pt) - 16.0
+
+            styles = []
+            # Keep the selected minimum font size, only scaling down if a wide ASCII diagram (>100 chars)
+            # exceeds physical page width and would otherwise be clipped on the right edge
+            max_fit_pt = effective_avail_pt / (max(max_line_len, 1) * 0.625)
+            if is_diagram and max_line_len > 100 and max_fit_pt < default_pre_font_pt:
+                scaled_pt = max(4.2, round(max_fit_pt - 0.1, 2))
+                styles.append(f"font-size: {scaled_pt}pt")
+                styles.append("line-height: 1.12")
+            else:
+                styles.append(f"font-size: {default_pre_font_pt}pt")
+
+            style_attr = f' style="{"; ".join(styles)}"' if styles else ""
+            class_attr = f'class="{" ".join(classes)}"'
+
+            return f'<pre {class_attr}{style_attr}>{inner_content}</pre>'
+
+        html_content = re.sub(r'<pre(?:\s+([^>]*))?>(.*?)</pre>', pre_tagger, html_content, flags=re.DOTALL)
 
         return html_content
 
     def _build_css(self, strategy: LayoutStrategy) -> str:
         """Builds CSS dynamically tuned to the Pydantic layout specification."""
         margins = strategy.margins_mm
+        is_dynamic = strategy.orientation in ("dynamic", "adaptive", "mixed")
         is_landscape = strategy.orientation == "landscape"
         page_size_str = "A4 landscape" if is_landscape else "A4 portrait"
 
@@ -129,14 +441,24 @@ class HTMLGenerator:
             column-count: {strategy.columns};
             column-gap: 5.5mm;
             column-rule: 0.5px solid {border_color};
+            column-fill: auto;
+            orphans: 1;
+            widows: 1;
             """
         else:
             column_css = ""
 
-        font_label = "NORMAL" if strategy.font_size_preset == "normal" else ("SUPER PEQUEÑA" if strategy.font_size_preset == "ultra_small" else "PEQUEÑA")
         h1_size = round(strategy.font_size_pt * 1.3, 1)
         h2_size = round(strategy.font_size_pt * 1.12, 1)
         h3_size = round(strategy.font_size_pt * 1.03, 1)
+        header_title_size = max(11.0, round(strategy.font_size_pt * 1.25, 1))
+
+        dynamic_page_rules = f"""
+        .content-columns,
+        .content-container {{
+            {column_css}
+        }}
+        """
 
         css = f"""
         @page {{
@@ -160,6 +482,8 @@ class HTMLGenerator:
             }}
         }}
 
+        {dynamic_page_rules}
+
         * {{
             box-sizing: border-box;
         }}
@@ -182,12 +506,11 @@ class HTMLGenerator:
             align-items: center;
             border-bottom: 2px solid {primary_color};
             padding-bottom: 3px;
-            margin-bottom: 6px;
-            column-span: all;
+            margin-bottom: 5px;
         }}
 
         .header-title {{
-            font-size: 11pt;
+            font-size: {header_title_size}pt;
             font-weight: 700;
             color: {primary_color};
             letter-spacing: -0.2px;
@@ -203,50 +526,61 @@ class HTMLGenerator:
             letter-spacing: 0.5px;
         }}
 
-        .content-container {{
-            {column_css}
-        }}
-
         h1 {{
             font-size: {h1_size}pt;
             color: {primary_color};
-            margin: 6px 0 3px 0;
+            margin: 5px 0 2px 0;
             border-bottom: 1.5px solid {accent_color};
-            padding-bottom: 2px;
+            padding-bottom: 1.5px;
             break-after: avoid;
             page-break-after: avoid;
+            break-inside: avoid;
+            page-break-inside: avoid;
         }}
 
         h2 {{
             font-size: {h2_size}pt;
             color: {secondary_color};
-            margin: 5px 0 2px 0;
+            margin: 4px 0 1.5px 0;
             border-bottom: 0.5px solid {border_color};
             padding-bottom: 1px;
             break-after: avoid;
             page-break-after: avoid;
+            break-inside: avoid;
+            page-break-inside: avoid;
         }}
 
-        h3 {{
+        h3, h4 {{
             font-size: {h3_size}pt;
             color: #334155;
-            margin: 4px 0 1px 0;
+            margin: 3px 0 1px 0;
             break-after: avoid;
             page-break-after: avoid;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }}
+
+        .heading-span-all {{
+            column-span: all;
         }}
 
         p {{
-            margin: 0 0 3px 0;
+            margin: 0 0 2.5px 0;
             text-align: justify;
+            orphans: 1;
+            widows: 1;
         }}
 
         ul, ol {{
-            margin: 1px 0 3px 0;
-            padding-left: 13px;
+            margin: 1.5px 0 3px 0;
+            padding-left: 15px;
         }}
 
         li {{
             margin-bottom: 1.5px;
+            line-height: 1.22;
+            break-inside: auto;
+            page-break-inside: auto;
         }}
 
         li > p {{
@@ -254,22 +588,49 @@ class HTMLGenerator:
         }}
 
         /* High-density medical tables */
+        .table-container {{
+            width: 100%;
+            margin: 3px 0 5px 0;
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+        }}
+
+        .table-container.table-span-all {{
+            column-span: all;
+            margin: 4px 0 6px 0;
+        }}
+
         table.content-table {{
             width: 100%;
             border-collapse: collapse;
-            margin: 4px 0 5px 0;
+            margin: 0;
             font-size: {strategy.table_font_size_pt}pt;
             line-height: 1.15;
+            break-inside: auto !important;
+            page-break-inside: auto !important;
         }}
 
-        /* Tables may flow across pages (avoids big blank gaps); rows stay whole and header repeats */
+        /* Tables flow cleanly across pages/columns; rows break naturally so tall cells don't cause overflow or blank pages */
         table.content-table tr {{
-            break-inside: avoid;
-            page-break-inside: avoid;
+            break-inside: auto;
+            page-break-inside: auto;
         }}
 
         table.content-table thead {{
             display: table-header-group;
+            break-after: avoid;
+            page-break-after: avoid;
+        }}
+
+        table.content-table td.subtable-cell {{
+            background-color: #f8fafc;
+            padding: 3px 6px;
+        }}
+
+        .subtable-title {{
+            font-weight: 700;
+            color: {primary_color};
+            margin: 2px 0 2px 0;
         }}
 
         table.table-span-all {{
@@ -282,6 +643,23 @@ class HTMLGenerator:
             padding: 2.2px 4.5px;
             text-align: left;
             vertical-align: top;
+            break-inside: auto;
+            page-break-inside: auto;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: normal;
+            hyphens: none;
+        }}
+
+        table.content-table.table-cols-6plus th,
+        table.content-table.table-cols-6plus td {{
+            padding: 1.8px 3.2px;
+        }}
+
+        table.content-table.table-cols-7plus th,
+        table.content-table.table-cols-7plus td {{
+            padding: 1.4px 2.2px;
+            letter-spacing: -0.1px;
         }}
 
         table.content-table th {{
@@ -295,16 +673,28 @@ class HTMLGenerator:
             background-color: {bg_alt};
         }}
 
+        /* Nested tables inside table cells */
+        table.nested-table {{
+            width: 100% !important;
+            margin: 2px 0 !important;
+            font-size: 1em !important;
+            border-collapse: collapse !important;
+        }}
+
+        table.content-table hr {{
+            display: none !important;
+        }}
+
         /* Obsidian Callouts */
         .callout {{
             border-left: 3px solid #3b82f6;
             background-color: #f0f7ff;
-            padding: 3px 6px;
-            margin: 4px 0;
+            padding: 2.5px 5.5px;
+            margin: 3px 0;
             border-radius: 0 3px 3px 0;
-            break-inside: avoid;
-            page-break-inside: avoid;
-            font-size: {strategy.font_size_pt * 0.95:.1f}pt;
+            break-inside: auto;
+            page-break-inside: auto;
+            font-size: {strategy.font_size_pt}pt;
         }}
 
         .callout-header {{
@@ -314,10 +704,12 @@ class HTMLGenerator:
             display: flex;
             align-items: center;
             gap: 4px;
+            break-after: avoid;
+            page-break-after: avoid;
         }}
 
         .callout-icon {{
-            font-size: 8.5pt;
+            font-size: {strategy.font_size_pt}pt;
         }}
 
         .callout-body p {{
@@ -377,8 +769,67 @@ class HTMLGenerator:
 
         .document-separator {{
             border-top: 1px dashed #94a3b8;
-            margin: 8px 0;
+            margin: 6px 0;
             column-span: all;
+            break-after: auto;
+            page-break-after: auto;
+        }}
+
+        /* Code blocks and ASCII / Unicode diagrams */
+        pre, code {{
+            font-family: 'DejaVu Sans Mono', 'Liberation Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+        }}
+
+        pre {{
+            margin: 4px 0 5px 0;
+            padding: 4px 6px;
+            background-color: #f8fafc;
+            border: 0.5px solid {border_color};
+            border-radius: 3px;
+            white-space: pre;
+            overflow: hidden;
+            break-inside: auto;
+            page-break-inside: auto;
+            line-height: 1.18;
+            color: #0f172a;
+            font-size: {getattr(strategy, "diagram_font_size_pt", strategy.font_size_pt)}pt;
+        }}
+
+        .diagram-block {{
+            break-inside: auto;
+            page-break-inside: auto;
+            margin: 5px 0 6px 0;
+            background-color: #f8fafc;
+            border: 0.5px solid #94a3b8;
+            border-left: 3.5px solid #0284c7;
+            padding: 5px 7px;
+        }}
+
+        .diagram-span-all {{
+            column-span: all;
+        }}
+
+        code {{
+            font-size: 1em;
+            background-color: #f1f5f9;
+            padding: 1px 3px;
+            border-radius: 2px;
+            color: #0f172a;
+        }}
+
+        pre code {{
+            padding: 0;
+            background-color: transparent;
+            font-size: inherit;
+            color: inherit;
+            white-space: inherit;
+        }}
+
+        table.content-table pre {{
+            background-color: transparent;
+            border: none;
+            padding: 1px 0;
+            margin: 0;
         }}
 
         hr {{

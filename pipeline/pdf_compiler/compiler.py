@@ -19,7 +19,8 @@ def compile_markdowns_to_pdf(
     force_columns: Optional[int] = None,
     font_size_mode: Optional[str] = None,
     organize: bool = False,
-    status_callback: Optional[Callable[[str, float], None]] = None
+    status_callback: Optional[Callable[[str, float], None]] = None,
+    compaction_mode: Optional[str] = None
 ) -> Tuple[str, LayoutStrategy]:
     """Compiles one or more Markdown files into an ultra-compact, space-optimized PDF.
 
@@ -28,11 +29,13 @@ def compile_markdowns_to_pdf(
                     a glob pattern, or a list of markdown file paths.
         output_pdf_path: Destination path for the generated PDF. If None, saves in
                          the output directory or alongside the first input file.
-        force_orientation: Optional override: 'portrait' or 'landscape'.
-        force_columns: Optional override: 1 or 2 columns.
-        font_size_mode: Optional font size preset: 'normal', 'small' (pequeña), or 'ultra_small' (super pequeña).
+        force_orientation: Optional override: 'portrait', 'landscape', or 'dynamic' (adaptive mixed pages).
+        force_columns: Optional override: 1, 2 or 3 columns.
+        font_size_mode: Optional font size preset: 'ultra_small' (7.2pt), 'small' (8.5pt), 'normal' (9.5pt), 'large' (10.5pt), or 'extra_large' (11pt).
         organize: If False, skips the LLM content-organization step (plain merge, much faster).
         status_callback: Optional progress reporter callback (message: str, progress: float).
+        compaction_mode: Optional compaction preset: 'compact_2col_adaptive' (generates 2 columns with dynamic
+                         horizontal/vertical pages optimizing space and eliminating gaps) or 'standard'.
 
     Returns:
         Tuple containing (path_to_generated_pdf, layout_strategy_used).
@@ -74,11 +77,55 @@ def compile_markdowns_to_pdf(
     strategy_dict = state.get("layout_strategy", {})
     strategy = LayoutStrategy(**strategy_dict)
 
-    # 3. Apply user overrides if specified
-    if force_orientation in ("portrait", "landscape"):
-        strategy.orientation = force_orientation
-    if force_columns in (1, 2, 3):
-        strategy.columns = force_columns
+    # 3. Apply compaction mode presets and user overrides
+    is_adaptive_compaction = (
+        compaction_mode in ("compact_2col_adaptive", "ultra_compact", "adaptive", "2col_adaptive")
+        or force_orientation in ("dynamic", "adaptive", "mixed")
+    )
+
+    if is_adaptive_compaction:
+        strategy.compaction_mode = "compact_2col_adaptive"
+        if force_orientation in ("portrait", "landscape"):
+            strategy.orientation = force_orientation
+        else:
+            # Continuous 2-column vertical flow with inline full-width horizontal spans (column-span: all)
+            # eliminates all page-break gaps while keeping wide tables across the full page width.
+            metrics_dict = state.get("metrics", {})
+            total_words = metrics_dict.get("total_words", 0)
+            has_wide = (
+                metrics_dict.get("has_wide_tables", False)
+                or metrics_dict.get("max_table_columns", 0) >= 5
+                or metrics_dict.get("has_wide_diagrams", False)
+            )
+            if has_wide and total_words < 800:
+                strategy.orientation = "landscape"
+            else:
+                strategy.orientation = "portrait"
+
+        if force_columns in (1, 2, 3):
+            strategy.columns = force_columns
+        else:
+            strategy.columns = 2
+
+        strategy.table_strategy = "full_width_span"
+
+        # Tune margins and line-height for zero-gap high density compaction
+        strategy.margins_mm.top_mm = min(strategy.margins_mm.top_mm, 6.0)
+        strategy.margins_mm.bottom_mm = min(strategy.margins_mm.bottom_mm, 6.0)
+        strategy.margins_mm.left_mm = min(strategy.margins_mm.left_mm, 6.0)
+        strategy.margins_mm.right_mm = min(strategy.margins_mm.right_mm, 6.0)
+        strategy.line_height = min(strategy.line_height, 1.22)
+    else:
+        if force_orientation in ("portrait", "landscape"):
+            strategy.orientation = force_orientation
+        elif force_orientation in ("dynamic", "adaptive", "mixed") or strategy.orientation in ("dynamic", "adaptive", "mixed"):
+            strategy.orientation = "portrait"
+            if not force_columns:
+                strategy.columns = 2
+            strategy.table_strategy = "full_width_span"
+        if force_columns in (1, 2, 3):
+            strategy.columns = force_columns
+
     if font_size_mode:
         strategy.apply_font_preset(font_size_mode)
 
