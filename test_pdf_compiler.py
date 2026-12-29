@@ -92,6 +92,20 @@ class TestPDFCompilerSchemas:
         assert strategy.line_height == 1.24
         assert strategy.font_size_preset == "small"
 
+        # Medium / mediana (9.0pt)
+        strategy.apply_font_preset("medium")
+        assert strategy.font_size_pt == 9.0
+        assert strategy.table_font_size_pt == 9.0
+        assert strategy.diagram_font_size_pt == 9.0
+        assert strategy.line_height == 1.28
+        assert strategy.font_size_preset == "medium"
+
+        strategy.apply_font_preset("9")
+        assert strategy.font_size_pt == 9.0
+        assert strategy.table_font_size_pt == 9.0
+        assert strategy.diagram_font_size_pt == 9.0
+        assert strategy.font_size_preset == "medium"
+
         # Large / grande (10.5pt)
         strategy.apply_font_preset("large")
         assert strategy.font_size_pt == 10.5
@@ -226,6 +240,78 @@ class TestHTMLGenerator:
         html = gen.generate("# Título\nContenido de prueba.", strategy)
         assert "font-size: 7.2pt;" in html
         assert "LETRA SUPER PEQUEÑA" in html
+
+        strategy.apply_font_preset("medium")
+        html_medium = gen.generate("# Título\nContenido de prueba.", strategy)
+        assert "font-size: 9.0pt;" in html_medium
+        assert "LETRA MEDIANA (9pt)" in html_medium
+
+    def test_unwrap_overflow_div_and_strip_min_width(self):
+        gen = HTMLGenerator()
+        strategy = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            table_strategy="full_width_span",
+            title="Test Overflow Unwrap",
+            justification="Test"
+        )
+        md = """## Tabla con scroll externo
+<div style="overflow-x:auto; width:100%;">
+<table style="display:table; width:100%; min-width:900px; border-collapse:collapse;">
+  <thead><tr><th>Col 1</th><th>Col 2</th><th>Col 3</th></tr></thead>
+  <tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody>
+</table>
+</div>
+"""
+        html = gen.generate(md, strategy)
+        assert "overflow-x:auto" not in html
+        assert "overflow-x: auto" not in html
+        assert "min-width:900px" not in html
+        assert 'class="table-container table-span-all"' in html
+        assert 'class="heading-span-all"' in html
+
+    def test_colspan_table_span_all_no_broken_colgroup(self):
+        gen = HTMLGenerator()
+        strategy = LayoutStrategy(
+            orientation="portrait",
+            columns=2,
+            table_strategy="full_width_span",
+            title="Test Colspan",
+            justification="Test"
+        )
+        md = """<table>
+  <thead><tr><th colspan="4">Métodos</th><th>Adultos</th><th>Niños</th></tr></thead>
+  <tbody><tr><td rowspan="2">Verbal</td><td colspan="3">Escala</td><td>EVA</td><td>FLACC</td></tr>
+  <tr><td>Otro</td><td>A</td><td>B</td><td>C</td><td>D</td></tr></tbody>
+</table>"""
+        html = gen.generate(md, strategy)
+        assert "table-span-all" in html
+        assert "table-cols-6plus" in html
+        assert "<colgroup>" not in html
+
+    def test_clean_markdown_tables_preserves_subsequent_headings(self):
+        from pipeline.pdf_compiler.md_utils import preprocess_markdown
+
+        md = """| Col1 | Col2 |
+| :--- | :--- |
+| Dato A | Detalle A |
+
+#### 4.2. Título de la Segunda Tabla
+
+| Patología | Tratamiento |
+| :--- | :--- |
+| Mondor | Reposo |
+"""
+        # Simulate organize_content_node + HTMLGenerator.generate calling preprocess_markdown twice
+        once = preprocess_markdown(md)
+        twice = preprocess_markdown(once)
+        assert "\n\n#### 4.2. Título de la Segunda Tabla\n\n" in twice
+
+        gen = HTMLGenerator()
+        strategy = LayoutStrategy(title="Test Headings", justification="Test")
+        html = gen.generate(once, strategy)
+        assert "4.2. Título de la Segunda Tabla" in html
+        assert html.count("<table") == 2
 
 
 class TestPDFCompilerEndToEnd:
@@ -536,6 +622,50 @@ Texto final posterior a la tabla que retoma el flujo en dos columnas sin dejar h
         text = res.stdout
         assert "Farmacología de Urgencias" in text
         assert "Fármaco A" in text
+
+    def test_compile_includes_relative_images(self):
+        import base64
+        import subprocess
+        temp_dir = tempfile.mkdtemp()
+        img_dir = os.path.join(temp_dir, "imagenes")
+        os.makedirs(img_dir, exist_ok=True)
+        img_path = os.path.join(img_dir, "sample.png")
+        # 1x1 red PNG
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        with open(img_path, "wb") as f:
+            f.write(png_bytes)
+
+        md_file = os.path.join(temp_dir, "doc_with_img.md")
+        with open(md_file, "w", encoding="utf-8") as f:
+            f.write("""# Documento con Imágenes
+
+![Imagen Markdown](imagenes/sample.png)
+
+<table><tr><td><img src="imagenes/sample.png" alt="Imagen HTML"></td></tr></table>
+""")
+
+        # Check HTML resolution directly
+        gen = HTMLGenerator()
+        strategy = LayoutStrategy(title="Test Img", justification="Test")
+        html_out = gen.generate(open(md_file, encoding="utf-8").read(), strategy, base_dirs=[temp_dir])
+        assert "file://" in html_out
+        assert 'src="imagenes/sample.png"' not in html_out
+
+        # Check PDF embedding via pdfimages
+        out_pdf = os.path.join(temp_dir, "with_img.pdf")
+        pdf_path, _ = compile_markdowns_to_pdf(md_sources=md_file, output_pdf_path=out_pdf)
+        assert os.path.exists(pdf_path)
+        res = subprocess.run(["pdfimages", "-list", pdf_path], capture_output=True, text=True)
+        if res.returncode == 0:
+            image_rows = [l for l in res.stdout.splitlines() if "image" in l]
+            assert len(image_rows) >= 2
+
+        # Check default output path is right alongside the source .md
+        default_pdf_path, _ = compile_markdowns_to_pdf(md_sources=md_file)
+        assert os.path.dirname(os.path.abspath(default_pdf_path)) == os.path.dirname(os.path.abspath(md_file))
+
 
 
 

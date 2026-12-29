@@ -126,6 +126,17 @@ class TestLLMManager:
         assert response == "Resultado del LLM"
         mock_invoke.assert_called_once()
 
+    @patch('pipeline.llm_manager.ChatOpenAI.invoke')
+    def test_process_vision_node_uses_vision_model(self, mock_invoke):
+        mock_invoke.return_value = AIMessage(content="Texto transcrito")
+
+        manager = LLMManager()
+        assert manager.vision_llm.model_name == "leria:parola"
+        response = manager.process_vision_node("System prompt", "Transcribe", ["ZmFrZQ=="])
+
+        assert response == "Texto transcrito"
+        mock_invoke.assert_called_once()
+
 
 class TestEIRNotesGraph:
 
@@ -160,3 +171,103 @@ class TestEIRNotesGraph:
             assert final_notes == "Apuntes EIR finales"
             assert anki_csv == "Front;Back;Extra;Tags"
             assert mock_llm_instance.process_node.call_count == 4
+
+
+class TestNotesGeneratorAudioExtraction:
+
+    def test_init_allows_missing_default_mp3(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("config.TEMP_DIR", str(tmp_path / "temp"))
+        video = tmp_path / "clase.mp4"
+        video.write_bytes(b"fake mp4")
+
+        gen = NotesGenerator(str(video))
+        assert gen.audio_path == str(tmp_path / "clase.mp3")
+
+    def test_init_raises_if_explicit_audio_missing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("config.TEMP_DIR", str(tmp_path / "temp"))
+        video = tmp_path / "clase.mp4"
+        video.write_bytes(b"fake mp4")
+
+        with pytest.raises(FileNotFoundError):
+            NotesGenerator(str(video), audio_path=str(tmp_path / "missing.mp3"))
+
+    @patch("pipeline.generate_notes.EIRNotesGraph")
+    @patch("pipeline.generate_notes.AudioTranscriber")
+    @patch("pipeline.generate_notes.VideoOCRExtractor")
+    @patch("pipeline.generate_notes.subprocess.run")
+    @patch("pipeline.generate_notes.shutil.which", return_value="/usr/bin/ffmpeg")
+    def test_run_extracts_mp3_from_mp4_when_missing_and_continues(
+        self, mock_which, mock_subproc, mock_ocr_cls, mock_trans_cls, mock_graph_cls, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path / "out"))
+        monkeypatch.setattr("config.TEMP_DIR", str(tmp_path / "temp"))
+
+        video = tmp_path / "clase.mp4"
+        video.write_bytes(b"fake mp4")
+        expected_mp3 = tmp_path / "clase.mp3"
+
+        ocr_tmp = tmp_path / "ocr_temp.txt"
+        ocr_tmp.write_text("[00:10] Diapositiva 1", encoding="utf-8")
+        trans_tmp = tmp_path / "trans_temp.txt"
+        trans_tmp.write_text("[00:10] Explicacion del profesor", encoding="utf-8")
+
+        def fake_ffmpeg(cmd, **kwargs):
+            # Simulate ffmpeg writing the extracted MP3 file
+            expected_mp3.write_bytes(b"fake mp3 audio")
+
+        mock_subproc.side_effect = fake_ffmpeg
+        mock_ocr_cls.return_value.extract_text.return_value = str(ocr_tmp)
+        mock_trans_cls.return_value.transcribe.return_value = str(trans_tmp)
+
+        mock_graph = mock_graph_cls.return_value
+        mock_graph.run.return_value = (
+            "---\ntitle: clase\n---\n\n## Seccion 1\nContenido",
+            "Front;Back;Extra;Tags\nQ;A;E;T",
+        )
+        mock_graph.llm.process_node.return_value = "## Seccion 1\nContenido refinado"
+
+        gen = NotesGenerator(str(video), generate_anki=True)
+        notes_path, anki_path = gen.run()
+
+        mock_subproc.assert_called_once()
+        ffmpeg_cmd = mock_subproc.call_args[0][0]
+        assert str(video) in ffmpeg_cmd
+        assert str(expected_mp3) in ffmpeg_cmd
+        assert expected_mp3.exists()
+        mock_ocr_cls.return_value.extract_text.assert_called_once()
+        mock_trans_cls.assert_called_once()
+        assert mock_trans_cls.call_args[0][0] == str(expected_mp3)
+        assert os.path.exists(notes_path)
+        assert os.path.exists(anki_path)
+
+    @patch("pipeline.generate_notes.EIRNotesGraph")
+    @patch("pipeline.generate_notes.AudioTranscriber")
+    @patch("pipeline.generate_notes.VideoOCRExtractor")
+    @patch("pipeline.generate_notes.subprocess.run")
+    def test_run_skips_extraction_when_mp3_exists(
+        self, mock_subproc, mock_ocr_cls, mock_trans_cls, mock_graph_cls, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path / "out"))
+        monkeypatch.setattr("config.TEMP_DIR", str(tmp_path / "temp"))
+
+        video = tmp_path / "clase.mp4"
+        video.write_bytes(b"fake mp4")
+        mp3 = tmp_path / "clase.mp3"
+        mp3.write_bytes(b"existing mp3")
+
+        ocr_tmp = tmp_path / "ocr_temp.txt"
+        ocr_tmp.write_text("[00:10] Diapositiva 1", encoding="utf-8")
+        trans_tmp = tmp_path / "trans_temp.txt"
+        trans_tmp.write_text("[00:10] Explicacion del profesor", encoding="utf-8")
+
+        mock_ocr_cls.return_value.extract_text.return_value = str(ocr_tmp)
+        mock_trans_cls.return_value.transcribe.return_value = str(trans_tmp)
+        mock_graph = mock_graph_cls.return_value
+        mock_graph.run.return_value = ("## Seccion 1\nContenido", "Front;Back;Extra;Tags")
+        mock_graph.llm.process_node.return_value = "## Seccion 1\nContenido"
+
+        gen = NotesGenerator(str(video), generate_anki=False)
+        gen.run()
+
+        mock_subproc.assert_not_called()
+

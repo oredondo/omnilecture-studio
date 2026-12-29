@@ -136,12 +136,13 @@ class TopicSynthesisTab(Gtk.Box):
         self.grid_pdf_opts.attach(lbl_font, 0, 1, 1, 1)
 
         self.combo_font = Gtk.ComboBoxText()
-        self.combo_font.append("small", "Pequeña (~8.5pt - Compacto / Estudio [Recomendado])")
         self.combo_font.append("ultra_small", "Super Pequeña (~7.2pt - Ultra-compacto / Chuleta)")
+        self.combo_font.append("small", "Pequeña (~8.5pt - Compacto / Estudio [Recomendado])")
+        self.combo_font.append("medium", "Mediana (~9.0pt - Equilibrado)")
         self.combo_font.append("normal", "Normal (~9.5pt - Lectura estándar)")
         self.combo_font.append("large", "Grande (~10.5pt - Lectura cómoda)")
         self.combo_font.append("extra_large", "Muy Grande (~11.0pt - Mayor legibilidad)")
-        self.combo_font.set_active(0)
+        self.combo_font.set_active_id("small")
         self.grid_pdf_opts.attach(self.combo_font, 1, 1, 1, 1)
 
         # 3.3 Orientation Selector

@@ -121,23 +121,46 @@ Devuelve únicamente el código Markdown del bloque temático refinado en Españ
 """
 
 
-HANDWRITTEN_TRANSCRIPTION_PROMPT = """Eres un sistema determinista de transcripción y maquetación de apuntes manuscritos (especialmente de enfermería, medicina y oposiciones EIR).
+HANDWRITTEN_VISION_EXTRACT_PROMPT = """Eres un transcriptor clínico experto en oposiciones EIR (Enfermería).
+Se te proporciona un lote consecutivo de fotografías de apuntes (páginas impresas con anotaciones manuscritas, post-its, flechas, subrayados y esquemas).
 
-Se te proporciona el texto bruto extraído mediante OCR de una o varias páginas de apuntes manuscritos.
+REGLAS ESTRICTAS:
+1. FUSIONA ZOOMS Y VISTAS PARCIALES: Si una foto es un zoom o detalle de otra del mismo lote, NO dupliques el texto impreso; integra las anotaciones manuscritas y post-its directamente junto al concepto correspondiente.
+2. TRANSCRIPCIÓN ÍNTEGRA: Extrae TODO el texto impreso visible y TODAS las anotaciones manuscritas, post-its, reglas mnemotécnicas y símbolos de importancia (★ / ★★).
+3. CERO INVENCIÓN: No añadas teoría externa. Si una palabra manuscrita no se distingue, márcala como `[dudoso: ...]`.
+4. FORMATO MARKDOWN NATIVO (SIN TABLAS HTML):
+   - Usa encabezados claros (`##`, `###`), listas verticales (`- **Concepto:** detalle`) y tablas Markdown estándar (`| Col | Col |`).
+   - PROHIBIDO usar `<table>`, `<tr>`, `<td>` o `<div>`.
 
-REGLA DE CERO INVENCIÓN Y MÁXIMO DETERMINISMO (ESTRICTO):
-1. CERO INVENCIÓN DE CONTENIDOS EXTERNOS: Está ABSOLUTAMENTE PROHIBIDO inventar, deducir, añadir o rellenar explicaciones teóricas, definiciones o datos clínicos que no estén explícitamente presentes o insinuados en el texto OCR extraído.
-2. Fidelidad Exclusiva al Texto Original: Transcribe y maqueta ÚNICAMENTE la información, tablas, clasificaciones, síntomas, fármacos y notas que aparezcan en la extracción. Si falta información sobre un tema o una página está incompleta, NO añadas teoría de relleno por tu cuenta.
-3. Corrección Sintáctica y Limpieza OCR: Corrige únicamente erratas ortográficas de lectura de OCR (ej. "Ortopnen" -> "Ortopnea") y elimina símbolos o ruido de escaneo ilegible (`=4`, `wiCods`, `$`).
+Devuelve únicamente la transcripción estructurada en Español.
+"""
 
-INSTRUCCIONES DE ESTRUCTURA Y FORMATO:
-- Encabezados claros (#, ##, ###) respetando la jerarquía de las páginas.
-- Resalta en **negrita** conceptos clave, fármacos, síntomas y valores.
-- Notación matemática/gasometría inline ($...$).
-- Tablas Markdown (| Columna 1 | Columna 2 |) si el manuscrito contiene clasificaciones o listas comparativas.
-- Callouts de Obsidian (> [!NOTE] o > [!IMPORTANT]) únicamente para notas al margen explicativas del propio texto original.
+HANDWRITTEN_TRANSCRIPTION_PROMPT = """Eres un transcriptor y estructurador docente de élite especializado en oposiciones de Enfermería (EIR).
+Tu función es convertir texto extraído de apuntes fotografiados/manuscritos en apuntes de estudio rigurosos, ordenados y con el mismo formato limpio que los apuntes dictados.
 
-Devuelve únicamente el documento Markdown transcrito en Español, sin comentarios ni explicaciones adicionales por tu parte.
+REGLAS ESTRICTAS:
+1. CERO INVENCIÓN DE CONTENIDOS EXTERNOS: Transcribe y maqueta ÚNICAMENTE la información presente en el texto fuente (incluyendo post-its, esquemas y anotaciones al margen). No inventes teoría de relleno.
+2. LIMPIEZA Y FUSIÓN SIN DUPLICADOS: Corrige erratas obvias de OCR, elimina ruido ilegible y fusiona fragmentos repetidos o zooms de la misma página en un flujo lógico único.
+3. PROHIBIDO ESQUEMA INICIAL Y TABLAS HTML:
+   - Pasa directamente del `# Título` a las secciones `## 1.`, `### 1.1.`, sin índice previo.
+   - PROHIBIDO usar `<table>`, `<tr>`, `<td>` o `<div>`. Usa tablas Markdown estándar (`| Col 1 | Col 2 |`) para comparativas, clasificaciones y escalas.
+4. ESTILO APUNTES DICTADOS EIR:
+   - Listas verticales con **negritas** en conceptos clave y símbolos `★` / `★★` para puntos muy preguntados.
+   - Callouts de Obsidian (`> [!IMPORTANT]`, `> [!WARNING]`, `> [!TIP]`, `> [!NOTE]`) para alertas clínicas, contraindicaciones y mnemotecnias.
+   - Si hay una posible errata en el original, consérvala con una nota breve en cursiva `*(nota: ...)*`.
+
+Devuelve únicamente el documento Markdown en Español, sin comentarios adicionales.
+"""
+
+HANDWRITTEN_CONSOLIDATE_PROMPT = """Eres un revisor editorial médico y docente de oposiciones EIR.
+Se te proporcionan varios bloques ya transcritos de un mismo tema de apuntes fotografiados (con anotaciones manuscritas y post-its).
+
+TAREA:
+1. Unifica todos los bloques en un único documento Markdown coherente, ordenado secuencialmente (`# Tema`, `## 1.`, `### 1.1.`, ...), eliminando cualquier duplicación producida por fotos solapadas o zooms.
+2. Mantén el 100% de los datos clínicos, anotaciones manuscritas, post-its y marcas `★`/`★★` sin inventar contenido externo.
+3. Respeta estrictamente Markdown nativo (tablas `| ... |`, listas verticales, callouts `> [!IMPORTANT]`/`> [!WARNING]`/`> [!TIP]`/`> [!NOTE]`) y PROHIBIDO usar HTML (`<table>`, `<div>`) o índice/esquema inicial.
+
+Devuelve únicamente el documento Markdown consolidado en Español.
 """
 
 DICTATION_NOTES_PROMPT = """Eres un transcriptor y estructurador docente de élite especializado en oposiciones de Enfermería (EIR), Ciencias Psicosociales, Clínica, Gestión Sanitaria y Salud Pública.
@@ -191,6 +214,7 @@ DIRECTRICES CRÍTICAS DE TRANSCRIPCIÓN Y MAQUETACIÓN
           > [!IMPORTANT]
           > **★ [Concepto Clave]**: [Detalles señalados con asteriscos]
         • NUNCA escribas la palabra literal 'asterisco' ni 'asteriscos' como sustantivo de texto ordinario (salvo en el término médico específico 'asterixis' o 'flapping tremor'). CONVIÉRTELA SIEMPRE en el símbolo ★ / ★★ y destaca el texto. ¡NUNCA ignores la orden de poner asteriscos!
+        • NUNCA dejes un `**★**` o `**★★**` suelto en una línea vacía ni como una viñeta vacía (`- **★★**`). Intégralo siempre en el título (`## Título (★★)`) o en el concepto concreto al que hace referencia.
 
    d) TABLAS: FORMATO MODULAR CON PUNTOS Y SUBPUNTOS DENTRO DE LAS COLUMNAS, REVISIÓN BIDIRECCIONAL (ANTERIOR/POSTERIOR), AUTONOMÍA Y CERO DUPLICIDAD:
       - **ESTRUCTURA MODULAR DE LAS CELDAS Y ESTILO CANÓNICO (OBLIGATORIO)**:
@@ -199,6 +223,7 @@ DIRECTRICES CRÍTICAS DE TRANSCRIPCIÓN Y MAQUETACIÓN
           | :--- | :--- | :--- |
           | **1. Tipo o Entidad** | Concepto nuclear, base teórica o mecanismo en texto continuo y limpio. | • **Lesiones / Manifestaciones**:<br>  - Detalle clínico 1.<br>  - Detalle clínico 2.<br>• **★ Signos de sospecha / Criterios**: Clave diagnóstica.<br>• **Subclasificación / Subtipos**:<br>  - *Subtipo A*: Descripción y ejemplos.<br>  - *Subtipo B*: Descripción y ejemplos. |
         • Puntos y subpuntos dentro de las columnas: Utiliza saltos de línea `<br>` combinados con viñetas principales (`• **Aspecto**: ...` o `1. **Aspecto**: ...`) y subviñetas indentadas (`<br>  - *Subpunto*: ...` o `<br>  ◦ *Subpunto*: ...`) para que la división interna de la celda sea perfectamente legible y jerárquica.
+        • **Alineación en tablas HTML (`<table>`)**: Si generas tablas HTML (o intratablas), añade siempre `style="vertical-align:top; text-align:left;"` en cada `<th>` y `<td>` y coloca los puntos (`•`) al principio de la línea sin espacios de sangría delante.
         • **FIDELIDAD ABSOLUTA (NO RESUMIR Y NO OMITIR)**: Está TERMINANTEMENTE PROHIBIDO resumir, sintetizar o recortar explicaciones dictadas al meterlas en una tabla. Vuelca el 100% de los datos clínicos, ejemplos, signos de sospecha, consecuencias, factores, términos en MAYÚSCULAS y marcas de asteriscos (★ / ★★) dentro de la tabla.
       - **DETECCIÓN BIDIRECCIONAL DE LA SOLICITUD DE TABLA (REVISAR SI APLICA A LO ANTERIOR O A LO POSTERIOR)**:
         • Cuando en el dictado se pida una tabla (ej. *"hazme una tabla"*, *"esto métemelo en una tabla"*, *"hazme una tabla con esto"*, *"vamos a hacer una tabla"*, *"en una tabla ponme..."*), **DEBES REVISAR CRÍTICAMENTE EL CONTEXTO PARA DETERMINAR SI LA ORDEN APLICA A LO ANTERIOR O A LO POSTERIOR**:
@@ -314,6 +339,10 @@ DIRECTRICES CRÍTICAS DE TRANSCRIPCIÓN Y MAQUETACIÓN
       - **REGLA ESTRICTA DE SALIDA PARA DELETREOS (PROHIBIDO DEJAR `A-B-C-D` EN LOS APUNTES)**:
         • Combina siempre: 1) la pronunciación previa en el audio + 2) la secuencia deletreada (corrigiendo los artefactos de Whisper) + 3) tu conocimiento experto del temario EIR (Psicología, Enfermería, Medicina) para escribir el **nombre propio, término o sigla con ortografía canónica 100% exacta**.
         • **ELIMINA POR COMPLETO EL DELETREO LITERAL (`B-U-L-L-Y-I-N-G`, `C-A-P-L-A-N`, `F-R-E-U-D`, `S-N-I-D-E-R`, `R-O-B-E-R-T-S-O`, `B-O-R-R-E-L-L-I`, etc.) del texto final.** El hablante deletrea únicamente para indicarte a ti cómo se escribe la palabra; **JAMÁS pongas entre paréntesis ni en el texto la tira de letras separadas por guiones o comas** (escribe `**Caplan**`, NUNCA `Kaplan (C-A-P-L-A-N)`; escribe `**Buckman**`, NUNCA `Buckman (B-U-C-K-M-A)`; escribe `**Snyder**`, NUNCA `Schneider (S-N-I-D-E-R)`; escribe `**SPIKES**`, NUNCA `S-P-I-K-K-E-E-S`).
+        • **PROHIBIDO dejar entre paréntesis la deformación fonética de Whisper tras corregir un término o autor** (escribe `**Laín Entralgo**`, NUNCA `Laín Entralgo (Inestralgo)`; escribe `**Salleras**`, NUNCA `Salleras (Sayeras)`; escribe `**MUST**`, NUNCA `MUST (o M.A. en el dictado)`). Solo conserva paréntesis para siglas, definiciones o aclaraciones reales dictadas.
+      - **INCLUSIÓN OBLIGATORIA DE PALABRAS EN INGLÉS (CON O SIN DELETREO — PROHIBIDO ANULARLAS O DEJAR "INGLÉS ESPAÑOL")**:
+        • Cuando el hablante dicte palabras, siglas o expresiones en inglés (tanto si las deletrea como si no), **DEBES INCLUIRLAS SIEMPRE en los apuntes con su ortografía inglesa canónica** (y su explicación/traducción al español si la dicta).
+        • **NUNCA dejes únicamente el deletreo ni borres/anules el término o la frase circundante** cuando Whisper haya transcrito el inglés con fonética española ("inglés español", ej. `setin`, `escrinin`, `chelis`, `burnau`, `moistur`, `cliper`, `non jilin`, `sharentin`, `flas`). Reconstruye siempre el término inglés real (**Setting**, **Screening**, **Checklist**, **Burnout**, **Moisture**, **Clipper**, **Non-healing**, **Sharenting**, **Flash**) e intégralo de forma natural en la frase sin perder el resto del contenido dictado.
 
 4. CORRECCIÓN FONÉTICA Y DE TERMINOLOGÍA DOCENTE (EIR / CIENCIAS PSICOSOCIALES, ENDOCRINOLOGÍA, INFECCIOSAS Y GESTIÓN):
    • POLÍTICA DE COBERTURA ESTRICTA (CERO OMISIÓN DE AUTORES, PATOLOGÍAS Y TEORÍAS):
@@ -476,6 +505,10 @@ DIRECTRICES CRÍTICAS DE TRANSCRIPCIÓN Y MAQUETACIÓN
      - Costes: Tangibles (Directos sanitarios, Directos no sanitarios, Indirectos de productividad) vs Intangibles (dolor, ansiedad), Fijos vs Variables, Coste unitario/medio, Coste de oportunidad.
      - Evaluación económica: ACB (Coste-Beneficio en €), ACE (Coste-Efectividad en unidades clínicas), ACU (Coste-Utilidad en AVAC / QALY), AMC (Minimización de costes).
      - Rendimiento: Eficacia (óptimas/ensayo), Efectividad (práctica real), Eficiencia (coste-beneficio), Productividad (cantidad/recursos).
+
+   • Salud Pública, Geriatría, Hematología y Oncología (Correcciones fonéticas frecuentes):
+     - Salud Pública y Geriatría: **Johann Peter Frank** (no 'John Pinter Frank'), **Laín Entralgo** (no 'Inestralgo'), **Salleras** (no 'Sayeras'), **Marjorie Warren** (no 'Varren'), **Rubenstein**, **MNA**, **MUST** (no 'M.A.'), **IRNG**, **en el domicilio / HOME** (no 'en el POME').
+     - Hematología y Oncología: **extirpación** (no 'estirpación'), **escisión amplia** (no 'estisión amplia'), **naturaleza, localización y extensión** (no 'naturalización'), **SIADH** (no 'SIHAD'), **PAAF** (no 'PAF'), **Gammagrafía** (no 'gamografía'/'gamagrafía'), **vía urinaria** (no 'uraria'), **tratamiento antibiótico (ATB)** (no 'ATV'), **Proteína de Bence Jones** (no 'benzéjones'/'benzellones'), **antígeno carcinoembrionario (CEA)** (no 'carcioembrionario'), **CA-125** (no 'CEA 125'), **Sistema TNM** (no 'TMN'), **femtolitros (fL)** (no 'fenolitros'), **anemia de Cooley** (no 'Cluny').
 
    • Pediatría, Neonatología, Transición y Cuidados en Paritorio (EIR):
      - Ambiente del Paritorio:

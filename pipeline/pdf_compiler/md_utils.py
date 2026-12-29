@@ -157,24 +157,27 @@ def dedent_code_blocks(md: str) -> str:
 
 def clean_markdown_tables(md: str) -> str:
     """Removes accidental empty rows and redundant divider lines from Markdown tables."""
-    # 1. Remove rows containing only pipes and whitespace: e.g. |   |   |   |
-    md = re.sub(r"(?m)^[ \t]*\|(?:[ \t]*\|)+[ \t]*$", "", md)
+    # Match contiguous markdown table blocks without consuming trailing newlines
+    # so blank lines separating tables from subsequent headings/paragraphs are preserved.
+    table_block_re = re.compile(
+        r"^[ \t]*\|[^\n]*\|[ \t]*(?:\r?\n[ \t]*\|[^\n]*\|[ \t]*)*",
+        re.MULTILINE,
+    )
 
-    # 2. Remove accidental duplicate/extra divider lines (|---|---|) inside the body of tables
     def clean_table(m):
         lines = m.group(0).splitlines()
         new_lines = []
-        for i, line in enumerate(lines):
+        for line in lines:
+            if re.match(r"^[ \t]*\|(?:[ \t]*\|)+[ \t]*$", line):
+                continue
             is_divider = bool(re.match(r"^[ \t]*\|(?:[ \t]*:?[-—–]+:?[ \t]*\|)+[ \t]*$", line))
-            if is_divider and i > 1:
+            if is_divider and len(new_lines) > 1:
                 # Extra divider in table body: omit it
                 continue
             new_lines.append(line)
         return "\n".join(new_lines)
 
-    table_block_re = re.compile(r"(?:^[ \t]*\|.*?\|\s*$\n?)+", re.MULTILINE)
-    md = table_block_re.sub(clean_table, md)
-    return md
+    return table_block_re.sub(clean_table, md)
 
 
 def clean_html_tables(md: str) -> str:
@@ -194,9 +197,12 @@ def clean_html_tables(md: str) -> str:
             line = re.sub(r"\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*", r"<b>\1</b>", line)
             line = re.sub(r"(?<!\*)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\*)", r"<i>\1</i>", line)
         out.append(line)
+        prev_depth = depth
         depth += opens - closes
         if depth < 0:
             depth = 0
+        if prev_depth > 0 and depth == 0:
+            out.append("")
     return "\n".join(out)
 
 

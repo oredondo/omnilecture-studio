@@ -289,9 +289,44 @@ class DictationAssembler:
         return cls.remove_outline_section(md_text)
 
     @classmethod
+    def normalize_html_tables(cls, md_text: str) -> str:
+        """Ensures HTML table cells align top-left and bullets inside cells have no leading indentation."""
+        if not md_text or "<table" not in md_text:
+            return md_text
+
+        def _update_cell_tag(match):
+            tag = match.group(1)
+            attrs = match.group(2)
+            if "style=" in attrs:
+                def _fix_style(sm):
+                    q = sm.group(1)
+                    val = sm.group(2).strip()
+                    if val and not val.endswith(";"):
+                        val += ";"
+                    if "vertical-align" not in val:
+                        val += " vertical-align:top;"
+                    else:
+                        val = re.sub(r"vertical-align\s*:\s*[^;]+", "vertical-align:top", val)
+                    if "text-align" not in val:
+                        val += " text-align:left;"
+                    else:
+                        val = re.sub(r"text-align\s*:\s*[^;]+", "text-align:left", val)
+                    return f"style={q}{val.strip()}{q}"
+                attrs = re.sub(r"style=([\"'])(.*?)\1", _fix_style, attrs)
+            else:
+                attrs = f' style="vertical-align:top; text-align:left;"{attrs}'
+            return f"<{tag}{attrs}>"
+
+        result = re.sub(r"<(td|th)(\b[^>]*)>", _update_cell_tag, md_text)
+        result = re.sub(r"\n[ \t]+•", "\n•", result)
+        result = re.sub(r"(<(?:td|th)[^>]*>)\s+•", r"\1•", result)
+        result = re.sub(r"<br\s*/?>[ \t]+•", "<br>•", result)
+        return result
+
+    @classmethod
     def clean_generated_markdown(cls, md_text: str) -> str:
         """Removes any leftover parenthetical letter-by-letter spellings (e.g. '(C-A-P-L-A-N)'),
-        removes the initial outline section, and normalizes spacing."""
+        removes the initial outline section, normalizes HTML tables, and normalizes spacing."""
         if not md_text:
             return ""
         cleaned = md_text
@@ -301,7 +336,20 @@ class DictationAssembler:
             '',
             cleaned
         )
+        # Attach orphan star lines right below a heading onto the heading itself
+        cleaned = re.sub(
+            r'(?m)^(#{1,6}\s+[^\n]+?)\n+(?:[-*]\s+)?\*{0,2}(★{1,2})\*{0,2}[ \t]*$',
+            lambda m: m.group(1) if '★' in m.group(1) else f"{m.group(1)} ({m.group(2)})",
+            cleaned
+        )
+        # Remove any remaining empty star-only bullet lines
+        cleaned = re.sub(
+            r'(?m)^[ \t]*[-*][ \t]*\*{0,2}★{1,2}\*{0,2}[ \t]*$\n?',
+            '',
+            cleaned
+        )
         cleaned = cls.remove_outline_section(cleaned)
+        cleaned = cls.normalize_html_tables(cleaned)
         # Ensure clean spacing around headers
         cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
         return cleaned.strip()

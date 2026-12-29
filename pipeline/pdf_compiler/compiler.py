@@ -27,11 +27,11 @@ def compile_markdowns_to_pdf(
     Args:
         md_sources: A single markdown file path, a directory containing .md files,
                     a glob pattern, or a list of markdown file paths.
-        output_pdf_path: Destination path for the generated PDF. If None, saves in
-                         the output directory or alongside the first input file.
+        output_pdf_path: Destination path for the generated PDF. If None, saves
+                         in the same directory alongside the first input file.
         force_orientation: Optional override: 'portrait', 'landscape', or 'dynamic' (adaptive mixed pages).
         force_columns: Optional override: 1, 2 or 3 columns.
-        font_size_mode: Optional font size preset: 'ultra_small' (7.2pt), 'small' (8.5pt), 'normal' (9.5pt), 'large' (10.5pt), or 'extra_large' (11pt).
+        font_size_mode: Optional font size preset: 'ultra_small' (7.2pt), 'small' (8.5pt), 'medium' (9.0pt), 'normal' (9.5pt), 'large' (10.5pt), or 'extra_large' (11pt).
         organize: If False, skips the LLM content-organization step (plain merge, much faster).
         status_callback: Optional progress reporter callback (message: str, progress: float).
         compaction_mode: Optional compaction preset: 'compact_2col_adaptive' (generates 2 columns with dynamic
@@ -144,7 +144,8 @@ def compile_markdowns_to_pdf(
     # 4. Generate High-Density HTML
     html_generator = HTMLGenerator()
     merged_md = state.get("merged_markdown", "")
-    html_content = html_generator.generate(merged_md, strategy)
+    base_dirs = list(dict.fromkeys(os.path.dirname(os.path.abspath(p)) for p in valid_paths))
+    html_content = html_generator.generate(merged_md, strategy, base_dirs=base_dirs)
 
     # 5. Resolve output path
     if not output_pdf_path:
@@ -158,10 +159,9 @@ def compile_markdowns_to_pdf(
         stem, ext = os.path.splitext(pdf_filename)
         pdf_filename = f"{stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}"
 
-        target_dir = getattr(config, "OUTPUT_DIR", None) or os.path.dirname(valid_paths[0])
-        pdf_dir = os.path.join(target_dir, "apuntes_pdf")
-        os.makedirs(pdf_dir, exist_ok=True)
-        output_pdf_path = os.path.join(pdf_dir, pdf_filename)
+        target_dir = os.path.dirname(os.path.abspath(valid_paths[0]))
+        os.makedirs(target_dir, exist_ok=True)
+        output_pdf_path = os.path.join(target_dir, pdf_filename)
 
     # 6. Render PDF
     if status_callback:

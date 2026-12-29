@@ -193,6 +193,7 @@ class TestVoiceDictationNotesGenerator:
         )
         assert "DELETREO FONÉTICO INTELIGENTE" in DICTATION_NOTES_PROMPT
         assert "PROHIBIDO DEJAR `A-B-C-D` EN LOS APUNTES" in DICTATION_NOTES_PROMPT
+        assert "INCLUSIÓN OBLIGATORIA DE PALABRAS EN INGLÉS" in DICTATION_NOTES_PROMPT
         assert "CORRECCIÓN FONÉTICA" in DICTATION_NOTES_PROMPT
         assert "ESTRUCTURA Y FORMATO" in DICTATION_NOTES_PROMPT
 
@@ -449,3 +450,40 @@ class TestDictationChunkerAndAssembler:
         # Check status callback received chunk notifications
         chunk_updates = [m for m, p in callback_msgs if "bloque temático" in m.lower()]
         assert len(chunk_updates) >= 2
+
+        # Verify chunk 1 prompt does not request ## ESQUEMA GENERAL DE CONTENIDOS
+        first_call_user_content = mock_llm_instance.process_node.call_args_list[0].kwargs.get("user_content", "")
+        assert "ESQUEMA GENERAL DE CONTENIDOS" not in first_call_user_content
+        assert "SIN ESQUEMA INICIAL" in first_call_user_content
+
+    def test_preprocessor_new_spoken_variants(self):
+        from pipeline.dictation_preprocessor import DictationPreprocessor
+
+        raw = (
+            "Me vas a poner asterisco, asterisco en cirugía. "
+            "El pomesterisco en anticuerpos. "
+            "Esto, pónmelo en mayúsculas localizado. "
+            "Ponme en mayúsculas presión negativa, y 1T mayúsculas. "
+            "Polme mayúscula urgente."
+        )
+        cleaned = DictationPreprocessor.process(raw)
+        assert "★★" in cleaned
+        assert "★" in cleaned
+        assert "LOCALIZADO" in cleaned
+        assert "PRESIÓN NEGATIVA" in cleaned
+        assert "1T" in cleaned
+        assert "URGENTE" in cleaned
+        assert "asteripa" not in cleaned.lower()
+
+    def test_clean_generated_markdown_fixes_orphan_stars(self):
+        from pipeline.dictation_chunker import DictationAssembler
+
+        md = (
+            "## Cirugía Oncológica\n\n**★★**\n\n- Detalle 1\n\n"
+            "### Anticuerpos Monoclonales\n\n- **★★**\n\n- Detalle 2"
+        )
+        cleaned = DictationAssembler.clean_generated_markdown(md)
+        assert "## Cirugía Oncológica (★★)" in cleaned
+        assert "### Anticuerpos Monoclonales (★★)" in cleaned
+        assert "\n**★★**\n" not in cleaned
+        assert "- **★★**" not in cleaned

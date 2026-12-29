@@ -143,6 +143,12 @@ class TestGUIComponentsImports:
         tab.chk_compile_pdf.set_active(True)
         assert tab.grid_pdf_opts.get_sensitive()
 
+        # Verify font presets are ordered from smallest to largest and default to 'small'
+        assert tab.combo_font.get_active_id() == "small"
+        model = tab.combo_font.get_model()
+        font_ids = [row[1] for row in model]
+        assert font_ids == ["ultra_small", "small", "medium", "normal", "large", "extra_large"]
+
     def test_recorder_tab_compression_state_protection(self):
         from gui_components.recorder_tab import RecorderTab
         tab = RecorderTab.__new__(RecorderTab)
@@ -184,6 +190,47 @@ class TestGUIComponentsImports:
         assert res is False
         assert tab.is_waiting_zoom is False
         tab.stop_recording_session_and_process.assert_called_once()
+
+    def test_eir_notes_tab_allows_video_without_mp3(self):
+        from gui_components.eir_notes_tab import EIRNotesTab
+
+        tab = EIRNotesTab.__new__(EIRNotesTab)
+        tab.parent_window = MagicMock()
+        tab.video_chooser = MagicMock()
+        tab.audio_chooser = MagicMock()
+        tab.chk_anki = MagicMock()
+        tab.chk_remote_whisper = MagicMock()
+        tab.btn_generate = MagicMock()
+        tab.pipeline_progress_bar = MagicMock()
+
+        tab.video_chooser.get_filename.return_value = "/tmp/clase.mp4"
+        tab.audio_chooser.get_filename.return_value = None
+        tab.chk_anki.get_active.return_value = True
+        tab.chk_remote_whisper.get_active.return_value = True
+
+        with patch("gui_components.eir_notes_tab.DialogUtils.show_error") as mock_err, \
+             patch("gui_components.eir_notes_tab.threading.Thread") as mock_thread:
+            tab.on_generate_clicked(None)
+
+        mock_err.assert_not_called()
+        mock_thread.assert_called_once()
+        assert mock_thread.call_args[1]["args"] == ("/tmp/clase.mp4", None, True, True)
+
+    def test_eir_notes_tab_clears_audio_when_new_video_has_no_mp3(self, tmp_path):
+        from gui_components.eir_notes_tab import EIRNotesTab
+
+        video = tmp_path / "solo_video.mp4"
+        video.write_bytes(b"mp4")
+
+        tab = EIRNotesTab.__new__(EIRNotesTab)
+        tab.audio_chooser = MagicMock()
+        widget = MagicMock()
+        widget.get_filename.return_value = str(video)
+
+        tab.on_video_file_set(widget)
+        tab.audio_chooser.unselect_all.assert_called_once()
+        tab.audio_chooser.set_filename.assert_not_called()
+
 
 
 

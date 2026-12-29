@@ -3,6 +3,7 @@ import sys
 import argparse
 import logging
 import shutil
+import subprocess
 import time
 import re
 from datetime import datetime
@@ -19,13 +20,16 @@ from pipeline.graph import EIRNotesGraph
 from pipeline.prompts import FINAL_REFINE_PROMPT, CHUNK_REFINE_PROMPT
 
 
+_log_handlers: List[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+try:
+    _log_handlers.append(logging.FileHandler(os.path.join(config.OUTPUT_DIR, "pipeline_execution.log")))
+except OSError:
+    pass
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler(os.path.join(config.OUTPUT_DIR, "pipeline_execution.log"))
-    ]
+    handlers=_log_handlers
 )
 logger = logging.getLogger("NotesGenerator")
 
@@ -37,14 +41,13 @@ class NotesGenerator:
         if not os.path.exists(self.video_path):
             raise FileNotFoundError(f"Video file not found: {self.video_path}")
             
-        # Default audio path to same name with .mp3
+        # Default audio path to same name with .mp3; if not provided and missing, extracted from MP4 in run()
         if audio_path:
             self.audio_path = os.path.abspath(audio_path)
+            if not os.path.exists(self.audio_path):
+                raise FileNotFoundError(f"Audio file not found: {self.audio_path}")
         else:
             self.audio_path = os.path.splitext(self.video_path)[0] + ".mp3"
-            
-        if not os.path.exists(self.audio_path):
-            raise FileNotFoundError(f"Audio file not found: {self.audio_path}")
             
         # Pre-supplied OCR and transcription files
         self.custom_ocr_file = os.path.abspath(ocr_file) if ocr_file and os.path.exists(ocr_file) else None
@@ -224,6 +227,42 @@ class NotesGenerator:
         logger.info("Chunked refinement completed successfully with zero information loss.")
         return final_document
 
+    def _extract_audio_from_video(self, status_callback=None) -> str:
+        """Extracts MP3 audio track from self.video_path into self.audio_path using ffmpeg."""
+        ffmpeg_path = shutil.which("ffmpeg")
+        if not ffmpeg_path:
+            raise RuntimeError("FFmpeg no está instalado o no está en el PATH; no se puede extraer el audio del vídeo.")
+
+        if status_callback:
+            status_callback("Extrayendo audio (.mp3) del vídeo (.mp4)...", 0.02)
+
+        os.makedirs(os.path.dirname(self.audio_path), exist_ok=True)
+        bitrate = getattr(config, "AUDIO_MP3_BITRATE", "128k")
+        cmd = [
+            ffmpeg_path,
+            "-y",
+            "-i", self.video_path,
+            "-vn",
+            "-c:a", "libmp3lame",
+            "-b:a", bitrate,
+            self.audio_path,
+        ]
+        logger.info(f"Extracting MP3 audio from video: {self.video_path} -> {self.audio_path}")
+        try:
+            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        except subprocess.CalledProcessError as e:
+            stderr_msg = e.stderr.decode("utf-8", errors="replace").strip() if e.stderr else str(e)
+            raise RuntimeError(f"Error al extraer el audio MP3 del vídeo con ffmpeg: {stderr_msg}") from e
+
+        if not os.path.exists(self.audio_path) or os.path.getsize(self.audio_path) == 0:
+            raise RuntimeError(
+                f"No se pudo extraer un archivo MP3 válido desde {self.video_path} "
+                "(el vídeo podría no tener pista de audio)."
+            )
+
+        logger.info(f"Audio extracted successfully to: {self.audio_path}")
+        return self.audio_path
+
     def run(self, sample_interval_sec: int = 15, status_callback=None, force_reextract: bool = False) -> Tuple[str, str]:
         """Executes OCR, transcription, LangGraph processing (chunked if long), and saves the results."""
         logger.info(f"Starting notes generation. Temp workspace: {self.temp_workspace}")
@@ -238,6 +277,14 @@ class NotesGenerator:
         raw_ocr_path = os.path.join(bruto_dir, f"{base_name}_ocr_bruto.txt")
         raw_trans_path = os.path.join(bruto_dir, f"{base_name}_transcripcion_bruto.txt")
         logger.info(f"Parsed metadata: Title='{clean_title}', Subject='{subject}'")
+
+        # Step 0: Extract MP3 from MP4 if audio file is missing and transcription is not already cached
+        has_cached_trans = (
+            (self.custom_trans_file and os.path.exists(self.custom_trans_file))
+            or (not force_reextract and os.path.exists(raw_trans_path) and os.path.getsize(raw_trans_path) > 0)
+        )
+        if (not os.path.exists(self.audio_path) or os.path.getsize(self.audio_path) == 0) and not has_cached_trans:
+            self._extract_audio_from_video(status_callback=status_callback)
         
         # Step 1: Video OCR
         if self.custom_ocr_file and os.path.exists(self.custom_ocr_file):
@@ -442,7 +489,7 @@ class NotesGenerator:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate EIR Study Notes and Anki Cards from Class Recordings.")
     parser.add_argument("--video", required=True, help="Path to the class video (.mp4)")
-    parser.add_argument("--audio", help="Path to the class audio (.mp3). Defaults to same name as video.")
+    parser.add_argument("--audio", help="Path to the class audio (.mp3). Defaults to same name as video (extracted from MP4 if missing).")
     parser.add_argument("--ocr", help="Path to pre-existing OCR raw text file.")
     parser.add_argument("--transcription", help="Path to pre-existing transcription raw text file.")
     parser.add_argument("--interval", type=int, default=15, help="OCR sampling interval in seconds.")

@@ -115,7 +115,7 @@ class LayoutStrategy(BaseModel):
     )
     font_size_preset: Optional[str] = Field(
         default="small",
-        description="Preajuste de tamaño de letra: 'ultra_small' (7.2pt), 'small' (8.5pt), 'normal' (9.5pt), 'large' (10.5pt), 'extra_large' (11pt)"
+        description="Preajuste de tamaño de letra: 'ultra_small' (7.2pt), 'small' (8.5pt), 'medium' (9.0pt), 'normal' (9.5pt), 'large' (10.5pt), 'extra_large' (11pt)"
     )
 
     def apply_font_preset(self, preset: str):
@@ -124,18 +124,22 @@ class LayoutStrategy(BaseModel):
         all document contents (paragraphs, tables, callouts, diagrams).
         """
         preset_clean = preset.lower().strip().replace(" ", "_")
-        if preset_clean in ("normal", "estándar", "standard", "9.5", "9.5pt"):
-            min_size = 9.5
-            self.font_size_preset = "normal"
-            self.line_height = 1.32
+        if preset_clean in ("ultra_small", "super_pequeña", "super_pequena", "superpequeña", "superpequena", "mini", "7.2", "7.2pt"):
+            min_size = 7.2
+            self.font_size_preset = "ultra_small"
+            self.line_height = 1.15
         elif preset_clean in ("small", "pequeña", "pequena", "compact", "compacta", "8.5", "8.5pt"):
             min_size = 8.5
             self.font_size_preset = "small"
             self.line_height = 1.24
-        elif preset_clean in ("ultra_small", "super_pequeña", "super_pequena", "superpequeña", "superpequena", "mini", "7.2", "7.2pt"):
-            min_size = 7.2
-            self.font_size_preset = "ultra_small"
-            self.line_height = 1.15
+        elif preset_clean in ("medium", "mediana", "mediano", "intermedia", "intermedio", "9", "9pt", "9.0", "9.0pt"):
+            min_size = 9.0
+            self.font_size_preset = "medium"
+            self.line_height = 1.28
+        elif preset_clean in ("normal", "estándar", "standard", "9.5", "9.5pt"):
+            min_size = 9.5
+            self.font_size_preset = "normal"
+            self.line_height = 1.32
         elif preset_clean in ("large", "grande", "comoda", "10.5", "10.5pt", "10_5", "10,5"):
             min_size = 10.5
             self.font_size_preset = "large"
@@ -148,16 +152,18 @@ class LayoutStrategy(BaseModel):
             try:
                 min_size = float(preset_clean.replace("pt", "").replace(",", "."))
                 self.line_height = round(min(1.5, max(1.15, 1.18 + (min_size - 7.0) * 0.04)), 2)
-                if abs(min_size - 10.5) < 0.01:
+                if abs(min_size - 7.2) < 0.01:
+                    self.font_size_preset = "ultra_small"
+                elif abs(min_size - 8.5) < 0.01:
+                    self.font_size_preset = "small"
+                elif abs(min_size - 9.0) < 0.01:
+                    self.font_size_preset = "medium"
+                elif abs(min_size - 9.5) < 0.01:
+                    self.font_size_preset = "normal"
+                elif abs(min_size - 10.5) < 0.01:
                     self.font_size_preset = "large"
                 elif abs(min_size - 11.0) < 0.01:
                     self.font_size_preset = "extra_large"
-                elif abs(min_size - 9.5) < 0.01:
-                    self.font_size_preset = "normal"
-                elif abs(min_size - 8.5) < 0.01:
-                    self.font_size_preset = "small"
-                elif abs(min_size - 7.2) < 0.01:
-                    self.font_size_preset = "ultra_small"
                 else:
                     self.font_size_preset = f"{min_size}pt"
             except ValueError:

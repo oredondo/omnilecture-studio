@@ -84,15 +84,17 @@ class VoiceDictationNotesGenerator:
         logger.info(f"Transcribing dictation audio file directly with Whisper {mode_str}: {audio_path}")
 
         dictation_prompt = (
-            "Dictado estructurado de apuntes docentes y de estudio de enfermería para la oposición EIR. "
-            "Terminología médica, epidemiología, enfermedades infecciosas, farmacología, salud pública, "
-            "ciencias psicosociales (memoria, pensamiento, lenguaje, inteligencia, duelo, estrés, comunicación, "
-            "violencia, modelos de Atkinson, Shiffrin, Tulving, Ebbinghaus, Brown-Peterson, Spearman, Cattell, "
-            "Horn, Sternberg, Salovey, Mayer, Piaget, Beck, Ellis, Skinner, Chomsky, Vygotsky, Wechsler, "
-            "Jane Mercer, SEMPA, Buckman, SPIKES, Borrell i Carrió, Bowlby, Parkes, Robertson, Kübler-Ross, "
-            "Worden, Lazarus, Folkman, Selye, Maslach, Burnout, Freudenberger, Leymann, Mobbing, Olweus, "
-            "Bullying, Bertalanffy, Wiener, Watzlawick, Pichon-Rivière, Peplau, Carl Rogers, Snyder, "
-            "Kretschmer, Eysenck, McCrae, Münchausen) y endocrinología."
+            "Dictado estructurado de apuntes de enfermería para la oposición EIR. "
+            "Salud Pública y Comunitaria: Johann Peter Frank, Jenner, Semmelweis, John Snow, Winslow, "
+            "Sigerist, Stampar, Milton Terris, Laín Entralgo, Salleras, Leavell y Clark, Lalonde, Alma-Ata. "
+            "Geriatría: VGI, Marjorie Warren, Rubenstein, Katz, Barthel, Lawton y Brody, MNA, MUST, IRNG, "
+            "Yesavage, Pfeiffer, Folstein, Braden, Norton, Downton, Tinetti, Fried, STOPP/START. "
+            "Hematología y Oncología: VCM, HCM, ferritina, sideremia, transferrina, reticulocitos, Schilling, "
+            "Cooley, TNM, Tis, SIADH, PAAF, Gammagrafía, CEA, PSA, CA-125, AFP, Bence Jones, BRCA1, BRCA2. "
+            "Psicosociales: Atkinson, Shiffrin, Tulving, Ebbinghaus, Brown-Peterson, Spearman, Cattell, Horn, "
+            "Sternberg, Salovey, Mayer, Piaget, Beck, Ellis, Skinner, Chomsky, Vygotsky, Wechsler, Buckman, "
+            "SPIKES, Borrell i Carrió, Bowlby, Parkes, Robertson, Kübler-Ross, Worden, Lazarus, Folkman, "
+            "Selye, Maslach, Burnout, Leymann, Mobbing, Olweus, Bullying, Bertalanffy, Peplau, Rogers, Snyder."
         )
         transcriber = AudioTranscriber(
             audio_path,
@@ -161,7 +163,7 @@ class VoiceDictationNotesGenerator:
                 if i == 0:
                     chunk_user_content = (
                         f"--- BLOQUE TEMÁTICO 1 DE {num_chunks} DEL DICTADO "
-                        f"(INCLUIR # TÍTULO PRINCIPAL Y ## ESQUEMA GENERAL DE CONTENIDOS AL INICIO) ---\n\n"
+                        f"(INCLUIR # TÍTULO PRINCIPAL Y PASAR DIRECTAMENTE AL DESARROLLO TEMÁTICO SIN ESQUEMA INICIAL) ---\n\n"
                         f"{chunk_content}"
                     )
                 else:

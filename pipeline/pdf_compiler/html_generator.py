@@ -1,6 +1,10 @@
+import os
 import re
 import html
 import logging
+from pathlib import Path
+from typing import List, Optional
+from urllib.parse import unquote
 from markdown_it import MarkdownIt
 from pipeline.pdf_compiler.schemas import LayoutStrategy
 
@@ -14,7 +18,12 @@ class HTMLGenerator:
     def __init__(self):
         self.md_parser = MarkdownIt().disable("linkify").enable("table")
 
-    def generate(self, markdown_text: str, strategy: LayoutStrategy) -> str:
+    def generate(
+        self,
+        markdown_text: str,
+        strategy: LayoutStrategy,
+        base_dirs: Optional[List[str]] = None,
+    ) -> str:
         """Generates standalone HTML with custom CSS according to LayoutStrategy."""
         from pipeline.pdf_compiler.md_utils import preprocess_markdown
         raw_html = self.md_parser.render(preprocess_markdown(markdown_text))
@@ -25,6 +34,62 @@ class HTMLGenerator:
         try:
             from bs4 import BeautifulSoup
             soup = BeautifulSoup(processed_html, "html.parser")
+
+            # Unwrap external wrapper <div>s (e.g. <div style="overflow-x:auto; width:100%;">)
+            # that trap tables inside single columns and cause internal scrollbars or horizontal clipping.
+            internal_div_classes = {
+                "callout", "callout-header", "callout-body",
+                "document-separator", "table-container", "content-container",
+                "subtable-title", "diagram-block",
+            }
+            for div in list(soup.find_all("div")):
+                div_cls = div.get("class") or []
+                if isinstance(div_cls, str):
+                    div_cls = div_cls.split()
+                if any(c in internal_div_classes for c in div_cls):
+                    continue
+                style_val = (div.get("style") or "").lower()
+                has_overflow_style = any(
+                    k in style_val for k in ("overflow", "scroll", "max-height", "min-width")
+                )
+                wraps_table = div.find("table") is not None
+                if has_overflow_style or wraps_table:
+                    div.unwrap()
+
+            # Strip print-breaking inline styles (overflow, scroll, fixed min-width/height, nowrap)
+            # from any remaining raw HTML elements outside internal diagram/pre blocks.
+            for el in soup.find_all(style=True):
+                el_cls = el.get("class") or []
+                if isinstance(el_cls, str):
+                    el_cls = el_cls.split()
+                if any(c in ("content-pre", "diagram-block") for c in el_cls) or el.name == "pre":
+                    continue
+                kept_decls = []
+                for decl in el["style"].split(";"):
+                    decl_s = decl.strip()
+                    if not decl_s or ":" not in decl_s:
+                        continue
+                    prop, val = [p.strip().lower() for p in decl_s.split(":", 1)]
+                    if prop in ("overflow", "overflow-x", "overflow-y", "max-height", "height", "min-width"):
+                        continue
+                    if prop == "white-space" and val == "nowrap":
+                        continue
+                    if prop in ("width", "max-width") and "px" in val:
+                        continue
+                    kept_decls.append(decl_s)
+                if kept_decls:
+                    el["style"] = "; ".join(kept_decls)
+                else:
+                    del el["style"]
+
+            def _row_col_count(row) -> int:
+                total = 0
+                for cell in row.find_all(["th", "td"], recursive=False):
+                    try:
+                        total += max(1, int(cell.get("colspan", 1)))
+                    except (ValueError, TypeError):
+                        total += 1
+                return total
 
             for table in soup.find_all("table"):
                 is_nested = table.find_parent("table") is not None
@@ -60,7 +125,7 @@ class HTMLGenerator:
                 # immediately following full-width <tr class="subtable-row"><td colspan="N"> row so
                 # the parent row's other columns don't stretch with blank space and the subtable gets 100% width.
                 direct_rows = [r for r in table.find_all("tr") if r.find_parent("table") == table]
-                num_cols = max((len(r.find_all(["th", "td"], recursive=False)) for r in direct_rows), default=0)
+                num_cols = max((_row_col_count(r) for r in direct_rows), default=0)
                 if not is_nested and num_cols >= 3:
                     for r in list(direct_rows):
                         cells = r.find_all(["th", "td"], recursive=False)
@@ -88,7 +153,7 @@ class HTMLGenerator:
                                     temp_nodes.append(curr_prev)
                                     curr_prev = curr_prev.previous_sibling
                                 joined_title = "".join(n.get_text() if hasattr(n, "get_text") else str(n) for n in reversed(temp_nodes)).strip()
-                                if temp_nodes and len(joined_title) < 120 and any(k in joined_title.lower() for k in ("subtabla", "minitabla", "tabla", "secuencia", "test de", "cronología")):
+                                if temp_nodes and len(joined_title) < 120 and any(k in joined_title.lower() for k in ("subtabla", "minitabla", "tabla", "secuencia", "test de", "cronología", "signos", "tipos", "clasificación", "escala")):
                                     title_div = soup.new_tag("div", **{"class": ["subtable-title"]})
                                     for tn in reversed(temp_nodes):
                                         title_div.append(tn.extract())
@@ -98,7 +163,12 @@ class HTMLGenerator:
 
                 # Recompute direct_rows excluding colspan subtable rows for <colgroup> sizing
                 direct_rows = [r for r in table.find_all("tr") if r.find_parent("table") == table and "subtable-row" not in (r.get("class") or [])]
-                if num_cols >= 2 and not table.find("colgroup", recursive=False):
+                has_cell_spans = any(
+                    c.has_attr("colspan") or c.has_attr("rowspan")
+                    for r in direct_rows
+                    for c in r.find_all(["th", "td"], recursive=False)
+                )
+                if num_cols >= 2 and not has_cell_spans and not table.find("colgroup", recursive=False):
                     col_text_lens = [0] * num_cols
                     for r in direct_rows:
                         cells = r.find_all(["th", "td"], recursive=False)
@@ -252,6 +322,10 @@ class HTMLGenerator:
                                 cls.append("heading-span-all")
                                 curr["class"] = cls
 
+            # Resolve relative image paths against source markdown directories so headless Chrome
+            # can load local images even when rendering from a temporary HTML file.
+            self._resolve_image_sources(soup, base_dirs)
+
             # Single continuous multi-column container so 2-column vertical text and
             # full-width horizontal tables/diagrams share pages with 0% blank space
             container = soup.new_tag("div", **{"class": "content-container"})
@@ -267,6 +341,7 @@ class HTMLGenerator:
         badge_font_map = {
             "ultra_small": "SUPER PEQUEÑA",
             "small": "PEQUEÑA",
+            "medium": "MEDIANA (9pt)",
             "normal": "NORMAL",
             "large": "GRANDE (10.5pt)",
             "extra_large": "MUY GRANDE (11pt)",
@@ -296,6 +371,39 @@ class HTMLGenerator:
 </body>
 </html>"""
         return full_html
+
+    @staticmethod
+    def _resolve_image_sources(soup, base_dirs: Optional[List[str]]) -> None:
+        """Resolves local/relative <img src> attributes to file:// URIs."""
+        search_dirs = [os.path.abspath(d) for d in (base_dirs or []) if d]
+        for img in soup.find_all("img"):
+            raw_src = (img.get("src") or "").strip()
+            if not raw_src or raw_src.startswith(("http://", "https://", "data:", "file://")):
+                continue
+
+            # Strip query/fragment if present and decode percent-encoding
+            clean_src = raw_src.split("#", 1)[0].split("?", 1)[0]
+            decoded_src = unquote(clean_src)
+
+            resolved_path = None
+            for candidate in dict.fromkeys([decoded_src, clean_src]):
+                if os.path.isabs(candidate):
+                    if os.path.isfile(candidate):
+                        resolved_path = candidate
+                        break
+                else:
+                    for base_dir in search_dirs:
+                        joined = os.path.join(base_dir, candidate)
+                        if os.path.isfile(joined):
+                            resolved_path = joined
+                            break
+                    if resolved_path:
+                        break
+
+            if resolved_path:
+                img["src"] = Path(resolved_path).resolve().as_uri()
+            else:
+                logger.warning(f"No se pudo resolver la ruta de imagen: {raw_src}")
 
     def _post_process_html(self, html_content: str, strategy: LayoutStrategy) -> str:
         """Transforms blockquotes into Obsidian-style callouts and adds classes to tables."""
@@ -587,10 +695,19 @@ class HTMLGenerator:
             display: inline;
         }}
 
+        /* Prevent any residual wrapper divs from creating internal scrollbars or clipping in PDF */
+        .content-container div:not(.callout):not(.diagram-block) {{
+            overflow: visible !important;
+            overflow-x: visible !important;
+            overflow-y: visible !important;
+            max-height: none !important;
+        }}
+
         /* High-density medical tables */
         .table-container {{
             width: 100%;
             margin: 3px 0 5px 0;
+            overflow: visible !important;
             break-inside: auto !important;
             page-break-inside: auto !important;
         }}
@@ -602,6 +719,9 @@ class HTMLGenerator:
 
         table.content-table {{
             width: 100%;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            overflow: visible !important;
             border-collapse: collapse;
             margin: 0;
             font-size: {strategy.table_font_size_pt}pt;
@@ -835,6 +955,24 @@ class HTMLGenerator:
         hr {{
             border: none;
             border-top: 0.5px solid {border_color};
+            margin: 4px 0;
+        }}
+
+        img {{
+            max-width: 100%;
+            height: auto;
+            display: block;
+            margin: 4px auto;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }}
+
+        table.content-table img {{
+            max-width: 100%;
+            max-height: 115mm;
+            width: auto;
+            height: auto;
+            object-fit: contain;
             margin: 4px 0;
         }}
         """

@@ -4,6 +4,7 @@
 API_BASE_URL = "https://leria.gal/api"
 API_KEY = "tu_api_key_aqui"
 MODEL_NAME = "leria:redacta"
+VISION_MODEL_NAME = "leria:parola"
 
 # Crop the right 25% of the video frame to ignore the webinar chat
 OCR_CROP_RIGHT = 0.25

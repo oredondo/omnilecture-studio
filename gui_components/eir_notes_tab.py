@@ -54,9 +54,13 @@ class EIRNotesTab(Gtk.Box):
         self.video_chooser.set_hexpand(True)
 
         # Audio Selector
-        lbl_audio = Gtk.Label(label="Archivo de Audio (.mp3):")
+        lbl_audio = Gtk.Label(label="Archivo de Audio (.mp3, opcional):")
         lbl_audio.set_xalign(0)
         self.audio_chooser = Gtk.FileChooserButton(title="Seleccionar Audio (.mp3)", action=Gtk.FileChooserAction.OPEN)
+        self.audio_chooser.set_tooltip_text(
+            "Opcional: si no se selecciona ningún .mp3, se usará el .mp3 con el mismo nombre del vídeo "
+            "o se extraerá automáticamente del archivo .mp4."
+        )
         filter_mp3 = Gtk.FileFilter()
         filter_mp3.set_name("Archivos MP3 (*.mp3)")
         filter_mp3.add_pattern("*.mp3")
@@ -93,7 +97,7 @@ class EIRNotesTab(Gtk.Box):
         self.chk_remote_whisper.connect("toggled", self.on_whisper_mode_toggled)
         pipe_display.pack_start(self.chk_remote_whisper, False, False, 2)
 
-        self.pipeline_status_label = Gtk.Label(label="Selecciona los archivos y presiona Generar")
+        self.pipeline_status_label = Gtk.Label(label="Selecciona el vídeo (.mp4) y presiona Generar")
         self.pipeline_status_label.set_line_wrap(True)
         self.pipeline_status_label.set_justify(Gtk.Justification.CENTER)
         self.pipeline_status_label.modify_font(Pango.FontDescription("monospace bold 10"))
@@ -131,16 +135,18 @@ class EIRNotesTab(Gtk.Box):
         if os.path.exists(audio_path):
             logger.info(f"Auto-selected matching audio: {audio_path}")
             self.audio_chooser.set_filename(audio_path)
+        else:
+            self.audio_chooser.unselect_all()
 
     def on_generate_clicked(self, widget):
         video = self.video_chooser.get_filename()
         audio = self.audio_chooser.get_filename()
 
-        if not video or not audio:
+        if not video:
             DialogUtils.show_error(
                 self.parent_window,
-                "Faltan archivos por seleccionar",
-                "Por favor, selecciona tanto el archivo de vídeo (.mp4) como el de audio (.mp3) antes de continuar."
+                "Falta seleccionar el vídeo",
+                "Por favor, selecciona el archivo de vídeo (.mp4) antes de continuar."
             )
             return
 

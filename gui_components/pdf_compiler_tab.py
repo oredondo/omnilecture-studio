@@ -128,12 +128,13 @@ class PDFCompilerTab(Gtk.Box):
         grid_cfg.attach(lbl_font, 0, 3, 1, 1)
 
         self.combo_font = Gtk.ComboBoxText()
-        self.combo_font.append("small", "Pequeña (~8.5pt - Compacto / Estudio [Recomendado])")
         self.combo_font.append("ultra_small", "Super Pequeña (~7.2pt - Ultra-compacto / Chuleta)")
+        self.combo_font.append("small", "Pequeña (~8.5pt - Compacto / Estudio [Recomendado])")
+        self.combo_font.append("medium", "Mediana (~9.0pt - Equilibrado)")
         self.combo_font.append("normal", "Normal (~9.5pt - Lectura estándar)")
         self.combo_font.append("large", "Grande (~10.5pt - Lectura cómoda)")
         self.combo_font.append("extra_large", "Muy Grande (~11.0pt - Mayor legibilidad)")
-        self.combo_font.set_active(0)
+        self.combo_font.set_active_id("small")
         grid_cfg.attach(self.combo_font, 1, 3, 1, 1)
 
         # LLM organization toggle
@@ -311,9 +312,10 @@ class PDFCompilerTab(Gtk.Box):
             file_name = os.path.basename(pdf_path)
             orient_str = "Horizontal (Landscape)" if strategy.orientation == "landscape" else "Vertical (Portrait)"
             font_labels = {
-                "normal": "Normal (~9.5pt)",
-                "small": "Pequeña (~8.5pt)",
                 "ultra_small": "Super Pequeña (~7.2pt)",
+                "small": "Pequeña (~8.5pt)",
+                "medium": "Mediana (~9.0pt)",
+                "normal": "Normal (~9.5pt)",
                 "large": "Grande (~10.5pt)",
                 "extra_large": "Muy Grande (~11.0pt)",
             }

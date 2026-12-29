@@ -176,20 +176,22 @@ class DictationPreprocessor:
         )
 
         # 10. Spoken Formatting: Asteriscos (Double and Single)
+        cleaned = re.sub(r'(?i)\bpomesteriscos?\b', 'pon asterisco', cleaned)
+        cleaned = re.sub(r'(?i)\basteripas?\b', 'asterisco', cleaned)
         cleaned = re.sub(
-            r'(?i)\b(?:vamos\s+a\s+poner\s+(?:aqu[ií][, \t]+)?)?(?:un\s+par\s+de\s+|dos\s+)asteriscos?\b',
+            r'(?i)\b(?:(?:me\s+vas\s+a|vamos\s+a)\s+poner\s+(?:aqu[ií][, \t]+)?)?(?:un\s+par\s+de\s+|dos\s+)asteriscos?\b',
             '★★',
             cleaned
         )
         cleaned = re.sub(
-            r'(?i)\basteriscos?[, \t]*[,;]?[, \t]*asteriscos?\b',
+            r'(?i)\b(?:(?:me\s+vas\s+a|vamos\s+a)\s+poner\s+)?asteriscos?(?:[, \t]*[,;]?[, \t]*asteriscos?)+',
             '★★',
             cleaned
         )
         single_ast_pat = (
-            r'(?i)\b(?:vamos\s+a\s+poner\s+(?:aqu[ií][, \t]+)?|'
+            r'(?i)\b(?:(?:me\s+vas\s+a|vamos\s+a)\s+poner\s+(?:aqu[ií][, \t]+)?|'
             r'a\s+poner\s+(?:en\s+este\s+punto\s+(?:tambi[eé]n\s+)?)?|'
-            r'pon(?:me)?\s+(?:le\s+)?|con\s+)?asteriscos?\b'
+            r'p[oó]n(?:me)?(?:le)?\s+|con\s+)?asteriscos?\b'
         )
         cleaned = re.sub(
             single_ast_pat,
@@ -199,15 +201,17 @@ class DictationPreprocessor:
 
         # 11. Spoken Formatting: Mayúsculas
         cleaned = re.sub(r'(?i)\b(?:y\s+)?subrayado\b', '', cleaned)
-        # Suffix with 'ponme': 'ponme X en letras mayusculas'
+        # Normalize Whisper mishearings of 'ponme' / 'pónmelo' before 'mayúsculas'
+        pon_verb = r'(?:p[oó]n(?:me|lo|melo)?|poner|pone|polme|p[oó]malo)'
+        # Suffix with 'ponme'/'pónmelo': 'ponme X en letras mayusculas'
         cleaned = re.sub(
-            r'(?i)\bpon(?:me)?\s+([^,.;:\n]+?)\s+en\s+(?:letras\s+)?may[uú]sculas?\b',
+            rf'(?i)\b{pon_verb}\s+([^,.;:\n]+?)\s+en\s+(?:letras\s+)?may[uú]sculas?\b',
             lambda m: m.group(1).strip().upper(),
             cleaned
         )
-        # Prefix: 'ponme en letras mayúsculas X', 'en letras mayúsculas X', etc.
+        # Prefix: 'ponme en letras mayúsculas X', 'pónmelo en mayúsculas X', 'polme mayúscula X', etc.
         upper_prefix_pat = (
-            r'(?i)\b(?:pon(?:me)?\s+en\s+(?:letras\s+)?may[uú]sculas?|'
+            rf'(?i)\b(?:{pon_verb}\s+(?:en\s+)?(?:letras\s+)?may[uú]sculas?|'
             r'en\s+(?:letras\s+)?may[uú]sculas?|con\s+may[uú]sculares|'
             r'por\s+letras\s+may[uú]sculas?)\b[ \t]*[:\-]?[ \t]*([^,.;\n]+?)(?=[,.;\n]|$)'
         )
@@ -216,15 +220,22 @@ class DictationPreprocessor:
             lambda m: m.group(1).strip().upper(),
             cleaned
         )
-        # Suffix: 'X, en letras mayúsculas' or 'X en letras mayúsculas' (excluding 'pon/ponme' as X)
+        # Suffix: 'X, en letras mayúsculas' or 'X, pónmelo en mayúsculas' (excluding command verbs as X)
         upper_suffix_pat = (
-            r'(?i)\b(?!(?:pon|ponme|poner|p[oó]nlo)\b)([^,.;:\n]+?)'
-            r'[, \t]+(?:p[oó]n(?:me)?(?:lo)?\s+)?en\s+(?:letras\s+)?may[uú]sculas?\b'
+            rf'(?i)\b(?!{pon_verb}\b)([^,.;:\n]+?)'
+            rf'[, \t]+(?:{pon_verb}\s+)?(?:en\s+)?(?:letras\s+)?may[uú]sculas?\b'
         )
         cleaned = re.sub(
             upper_suffix_pat,
             lambda m: m.group(1).strip().upper(),
             cleaned
+        )
+        # Inline short token + 'mayúscula(s)' without 'en' (e.g., 'R mayúscula', '1T mayúsculas', 'IgG mayúscula')
+        cleaned = re.sub(
+            rf'\b(?!{pon_verb}\b)(?!(?:en|con|por|letras?|y|o|de|la|el)\b)([A-Za-zÁÉÍÓÚÑ0-9]{{1,5}})\s+may[uú]sculas?\b',
+            lambda m: m.group(1).upper(),
+            cleaned,
+            flags=re.IGNORECASE
         )
 
         # 12. Spoken Formatting: En negrita / Destacado / Resalta
