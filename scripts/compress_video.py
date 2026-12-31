@@ -94,16 +94,11 @@ def compress_video_cli(input_path: str, output_path: str = None):
         sys.exit(1)
 
     # Replace target files with the compressed versions atomically
-    if os.path.exists(output_path) and os.path.samefile(input_path, output_path):
-        pass
-    else:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        os.rename(temp_mp4, output_path)
+    if os.path.exists(temp_mp4):
+        os.replace(temp_mp4, output_path)
 
-    if os.path.exists(final_mp3):
-        os.remove(final_mp3)
-    os.rename(temp_mp3, final_mp3)
+    if os.path.exists(temp_mp3):
+        os.replace(temp_mp3, final_mp3)
 
     elapsed_total = time.time() - start_time
     output_size = os.path.getsize(output_path)
